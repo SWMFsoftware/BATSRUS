@@ -874,8 +874,9 @@ contains
     use BATL_lib, ONLY: iProc
     use ModFieldTrace, ONLY: UseAccurateTrace, DoMapEquatorRay
     use ModVarIndexes, ONLY: nFluid, iRho_I, iP_I, iPparIon_I, Pe_, &
-         SpeciesFirst_, NameVar_V
+         SpeciesFirst_, NameVar_V, Rho_
     use ModAdvance, ONLY: UseMultiSpecies, nSpecies, UseElectronPressure
+    use ModMain, ONLY: DoCoupleImDensity
     use ModUtilities, ONLY: split_string
     character(len=80):: NameFile
 
@@ -893,6 +894,7 @@ contains
                                  iPeIm, iPeparIm
 
     character(len=15), allocatable:: NameVarIm_V(:)
+    character(len=15):: NameDens, NameDensIm
 
     integer, save:: nDensity
     integer, allocatable, save:: iDens_I(:)
@@ -943,12 +945,13 @@ contains
     ! only on first call
     if (IsFirstCall) then
        ! Set array of density indexes:
-       ! 3 values for multispecies, nIons for multifluid
+       ! nSpecies+1 values for multispecies, nIons for multifluid.
        if(UseMultiSpecies)then
-          nDensity = nSpecies
+          nDensity = nSpecies + 1
           allocate(iDens_I(nDensity))
-          do iDensity = 1,nDensity
-             iDens_I(iDensity) = SpeciesFirst_+iDensity-1
+          iDens_I(1) = Rho_
+          do iDensity = 2, nDensity
+             iDens_I(iDensity) = SpeciesFirst_ + iDensity - 2
           end do
        else
           nDensity = nFluid
@@ -975,10 +978,13 @@ contains
        IsImPepar  = .false.
 
        do iDensity = 1, nDensity
+          NameDens = string_to_lower(NameVar_V(iDens_I(iDensity)))
           do iVarIm = 1, nVarIM - 1
              ! get Density index for buffer
-             if(string_to_lower(NameVar_V(iDens_I(iDensity))) &
-                  == string_to_lower(NameVarIm_V(iVarIm)) ) then
+             NameDensIm = string_to_lower(NameVarIm_V(iVarIm))
+             ! Fix name if multispecies
+             if(NameDens == NameDensIm .or. &
+                  trim(NameDens)//'rho' == NameDensIm) then
                 ! found a match. set IM fluid index
                 iRhoIm_I(iDensity)  = iVarIm
                 IsImRho_I(iDensity) = .true.

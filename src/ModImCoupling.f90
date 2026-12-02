@@ -363,8 +363,14 @@ contains
                            + 2.0*Pperp*(Coeff - 1)*Coeff/3.0
                       PparIm_ICB(iFluid,i,j,k,iBlock) = &
                            PparIm_ICB(iFluid,i,j,k,iBlock)*Coeff
-                      RhoIm_ICB(iFluid,i,j,k,iBlock) = &
-                           RhoIm_ICB(iFluid,i,j,k,iBlock)*Coeff
+                      if(UseMultiSpecies)then
+                         ! Scale the total density and all species together
+                         RhoIm_ICB(:,i,j,k,iBlock) = &
+                              RhoIm_ICB(:,i,j,k,iBlock)*Coeff
+                      else
+                         RhoIm_ICB(iFluid,i,j,k,iBlock) = &
+                              RhoIm_ICB(iFluid,i,j,k,iBlock)*Coeff
+                      end if
                    end if
                 end if
 
@@ -399,7 +405,7 @@ contains
 
           if(DoCoupleImDensity) then
              do iDens = 1, nDensity
-                RhoIm_ICB(iDens,i,j,k,iBlock) = PolarRho_I(iDens)
+               RhoIm_ICB(iDens,i,j,k,iBlock) = PolarRho_I(iDens)
              end do
           end if
        end if
