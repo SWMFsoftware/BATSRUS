@@ -12,7 +12,7 @@ module ModRestartFile
        IsCartesian, IsCartesianGrid, IsGenRadius, IsRoundCube, rRound0, rRound1
   use ModBatsrusUtility, ONLY: stop_mpi
   use ModIO, ONLY: &
-       nFile, DtOutput_I, DnOutput_I, Restart_, IsRestart, DoSaveRestart
+       nFile, Output_I, Restart_, IsRestart, DoSaveRestart
   use ModMain, ONLY: &
        nBlockAll, nStep, tSimulation, DtMax_B, Cfl, nByteReal, &
        NameThisComp, nIteration, DoThinCurrentSheet, NameVarCouple
@@ -132,8 +132,8 @@ contains
     case("#SAVERESTART")
        call read_var('DoSaveRestart', DoSaveRestart)
        if(DoSaveRestart)then
-          call read_var('DnSaveRestart', DnOutput_I(restart_))
-          call read_var('DtSaveRestart', DtOutput_I(restart_))
+          call read_var('DnSaveRestart', Output_I(restart_) % Dn)
+          call read_var('DtSaveRestart', Output_I(restart_) % Dt)
           nFile = max(nFile, restart_)
        end if
     case("#NEWRESTART")

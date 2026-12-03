@@ -119,7 +119,7 @@ contains
 
     ! Handle params for all magnetometer-related commands.
 
-    use ModIO, ONLY: magfile_, maggridfile_, indexfile_, DnOutput_I, DtOutput_I
+    use ModIO, ONLY: magfile_, maggridfile_, indexfile_, Output_I
     use ModReadParam, ONLY: read_var
     use ModUtilities, ONLY: split_string
 
@@ -156,8 +156,8 @@ contains
        DoSaveMags = .true.
        call read_var('NameMagInputFile', NameMagInputFile)
        call read_var('TypeMagFileOut', TypeMagFileOut)
-       call read_var('DnOutput', DnOutput_I(magfile_))
-       call read_var('DtOutput', DtOutput_I(magfile_))
+       call read_var('DnOutput', Output_I(magfile_) % Dn)
+       call read_var('DtOutput', Output_I(magfile_) % Dt)
        DoReadMagnetometerFile = .true.
 
     case("#MAGNETOMETERGRID")
@@ -190,9 +190,9 @@ contains
           call read_var('GridLatMin',    GridLatMin_I(iMagGridFile))
           call read_var('GridLatMax',    GridLatMax_I(iMagGridFile))
           call read_var('DnSaveMagGrid', &
-               DnOutput_I(maggridfile_+iMagGridFile-1))
+               Output_I(maggridfile_+iMagGridFile-1) % Dn)
           call read_var('DtSaveMagGrid', &
-               DtOutput_I(maggridfile_+iMagGridFile-1))
+               Output_I(maggridfile_+iMagGridFile-1) % Dt)
           ! get the name of the plot and the type
           call split_string(String, String_I, n)
           ! only two elements!
@@ -218,8 +218,8 @@ contains
        DoCalcAe = .true.       ! Ae calculated (always on with Kp).
        call read_var('nKpWindow', nKpMins)
        call read_var('DtOutput' , DtWriteIndices)
-       DtOutput_I(indexfile_) = DtWriteIndices
-       DnOutput_I(indexfile_) = -1  ! Indices are function of physical time.
+       Output_I(indexfile_) % Dt = DtWriteIndices
+       Output_I(indexfile_) % Dn = -1  ! Indices are function of physical time.
 
     case('#SUPERMAGINDICES')
        call read_var('DoWriteSupermagIndices', DoWriteSuper)

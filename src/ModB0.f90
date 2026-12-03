@@ -23,6 +23,7 @@ module ModB0
   use ModMain, ONLY: UseB, UseB0, UseConstrainB
   use ModAdvance, ONLY: iTypeUpdate, UpdateOrig_, State_VGB
   use ModVarIndexes, ONLY: Bx_, Bz_
+  use ModFreq, ONLY: FreqType
 
   use omp_lib
 
@@ -45,9 +46,8 @@ module ModB0
   public:: add_b0           ! add B0 to B1 for given block
   public:: subtract_b0      ! subtract B0 from B0+B1 for given block
 
-  ! If B0 varies with time it should be update at some frequency
-  logical, public:: DoUpdateB0  = UseB
-  real,    public:: DtUpdateB0  = 0.0001
+  ! If B0 varies with time it should be updated at some frequency
+  type(FreqType), public:: UpdateB0 = FreqType(UseB, -1, 5.0, 0, 0.0)
 
   ! Use source terms related to finite div(B0) and curl(B0)
   logical, public:: UseB0Source = UseB
@@ -121,8 +121,8 @@ contains
        if(.not.UseB0)then
           UseB0Source = .false.
           UseCurlB0   = .false.
-          DoUpdateB0  = .false.
-          DtUpdateB0  = -1.0
+          UpdateB0 % DoThis = .false.
+          UpdateB0 % Dt     = -1.0
           UseDivFullBSource = .false.
        end if
     case("#B0SOURCE")
