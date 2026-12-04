@@ -112,7 +112,7 @@ contains
     use ModRestartFile, ONLY: NameRestartInDir, NameRestartOutDir
     use ModMain, ONLY: NameThisComp, &
          IsTimeAccurate, tSimulation, StartTime, iStartTime_I, UseRotatingBc
-    use ModB0, ONLY: DtUpdateB0, DoUpdateB0
+    use ModB0, ONLY: UpdateB0
     use CON_physics, ONLY: get_time, get_planet
     use ModTimeConvert, ONLY: time_real_to_int
 
@@ -146,8 +146,8 @@ contains
             tSimulationOut    = tSimulation, &
             tStartOut         = StartTime)
        call get_planet( &
-            DtUpdateB0Out  = DtUpdateB0,    &
-            DoUpdateB0Out  = DoUpdateB0,    &
+            DtUpdateB0Out  = UpdateB0 % Dt,     &
+            DoUpdateB0Out  = UpdateB0 % DoThis, &
             UseRotationOut = UseRotatingBc)
        call time_real_to_int(StartTime,iStartTime_I)
 

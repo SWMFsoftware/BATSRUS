@@ -82,7 +82,7 @@ module ModSatelliteFile
   ! the satellite trajectory, while TimeSatEnd_I determines the trajectory
   ! ending point.
   ! Both determine the considered trajectory cut.
-  ! Unlike in IsTimeAccurate sessions, after each DnOutput_I simulation
+  ! Unlike in IsTimeAccurate sessions, after each Output_I%Dn simulation
   ! steps the satellite variables for ALL the trajectory cut are
   ! saved in file.
 
@@ -91,7 +91,7 @@ contains
   subroutine read_satellite_parameters(NameCommand)
 
     use ModIO, ONLY: nFile, MaxFile, Satellite_, IsDimensionalPlot_I, &
-         DnOutput_I, DtOutput_I, TypePlot_I, NamePlotDir, TypeCoordPlot_I
+         Output_I, TypePlot_I, NamePlotDir, TypeCoordPlot_I
     use ModUtilities, ONLY: check_dir
     use ModReadParam, ONLY: read_var
     use ModIO, ONLY: NamePrimitiveVarPlot
@@ -129,10 +129,10 @@ contains
           call read_var('StringSatellite', StringSatellite)
           ! Satellite output frequency
           ! Note that we broke with tradition here so that the
-          ! DtOutput_I will always we read!  This may be changed
+          ! Output_I%Dt will always we read!  This may be changed
           ! in later distributions
-          call read_var('DnOutput', DnOutput_I(iFile))
-          call read_var('DtOutput', DtOutput_I(iFile))
+          call read_var('DnOutput', Output_I(iFile) % Dn)
+          call read_var('DtOutput', Output_I(iFile) % Dt)
 
           ! Satellite inputfile name or the satellite name
           call read_var('NameTrajectoryFile',&

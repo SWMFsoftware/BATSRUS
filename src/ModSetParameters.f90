@@ -27,7 +27,7 @@ contains
     use ModConservative, ONLY: &
          set_non_conservative, UseNonConservative, nConservCrit
     use ModB0, ONLY: UseB0Source, UseDivFullBSource, UseCurlB0, &
-         DoUpdateB0, DtUpdateB0, UseB0Wave, read_b0_param, init_mod_b0
+         UpdateB0, UseB0Wave, read_b0_param, init_mod_b0
     use ModGeometry, ONLY: init_mod_geometry, TypeGeometry, nMirror_D, &
          xMinBox, xMaxBox, yMinBox, yMaxBox, zMinBox, zMaxBox, &
          XyzMin_D, XyzMax_D, RadiusMin, RadiusMax, &
@@ -155,7 +155,7 @@ contains
     use ModUserInterface ! user_read_inputs, user_init_session
     use ModConserveFlux, ONLY: init_mod_cons_flux, DoConserveFlux
     use ModVarIndexes, ONLY: MassSpecies_V, SpeciesFirst_, SpeciesLast_
-    use ModFreq, ONLY: adjust_freq
+    use ModFreq, ONLY: adjust_freq, FreqType
     use BATL_lib, ONLY: Dim2_, Dim3_, &
          create_grid, set_high_geometry, get_region_indexes, &
          rRound0, rRound1, StringTest
@@ -358,10 +358,10 @@ contains
           UseB0       = .true.
           UseB0Source = UseB0Wave
           UseCurlB0   = UseB0Wave
-          DoUpdateB0  = .false.
-          DtUpdateB0  = -1.0
+          UpdateB0 % DoThis = .false.
+          UpdateB0 % Dt     = -1.0
        elseif(IsStandAlone .and. NameThisComp=='GM')then
-          ! Check and set some planet variables (e.g. DoUpdateB0)
+          ! Check and set some planet variables (e.g. UpdateB0 % DoThis)
           if(NamePlanet /= 'NONE') &
                call check_planet_var(iProc==0, IsTimeAccurate)
 
@@ -377,11 +377,12 @@ contains
              UseB0       = .false.
              UseB0Source = .false.
              UseCurlB0   = .false.
-             DoUpdateB0  = .false.
-             DtUpdateB0  = -1.0
+             UpdateB0 % DoThis = .false.
+             UpdateB0 % Dt     = -1.0
           elseif(NamePlanet /= 'NONE')then
              call get_planet( &
-                  DoUpdateB0Out = DoUpdateB0, DtUpdateB0Out = DtUpdateB0)
+                  DoUpdateB0Out = UpdateB0 % DoThis, &
+                  DtUpdateB0Out = UpdateB0 % Dt)
           end if
 
        end if
@@ -781,11 +782,10 @@ contains
                 end do
              end if
              call read_var('StringParcel', StringParcel)
-             call read_var('DnOutput', DnOutput_I(parcel_+1))
-             DnOutput_I(parcel_+1:parcel_+nParcel)=DnOutput_I(parcel_+1)
-             call read_var('DtOutput', DtOutput_I(parcel_+1))
-             DtOutput_I(parcel_+1:parcel_+nParcel)=DtOutput_I(parcel_+1)
-             if(DnOutput_I(parcel_+1) > 0)then
+             call read_var('DnOutput', Output_I(parcel_+1) % Dn)
+             call read_var('DtOutput', Output_I(parcel_+1) % Dt)
+             Output_I(parcel_+2:parcel_+nParcel) = Output_I(parcel_+1)
+             if(Output_I(parcel_+1) % Dn > 0)then
                 call read_var('nStartParcel', nStartParcel)
                 call read_var('nEndParcel', nEndParcel)
                 if(nEndParcel < nStartParcel)then
@@ -794,12 +794,12 @@ contains
                    call stop_mpi(NameSub//' correct #PARCEL: '// &
                         'nEndParcel<nStartParcel')
                 end if
-             elseif(DtOutput_I(parcel_+1) > 0)then
+             elseif(Output_I(parcel_+1) % Dt > 0)then
                 call read_var('StartTimeParcel', StartTimeParcel)
                 call read_var('EndTimeParcel', EndTimeParcel)
                 if (EndTimeParcel < StartTimeParcel .or. &
-                     (EndTimeParcel-StartTimeParcel)/DtOutput_I(parcel_+1) >&
-                     1e6) then
+                     (EndTimeParcel - StartTimeParcel) &
+                     /Output_I(parcel_+1) % Dt > 1e6) then
                    write(*,*) ' StartTimeParcel =', StartTimeParcel
                    write(*,*) ' EndTimeParcel   =', EndTimeParcel
                    call stop_mpi(NameSub//' correct #PARCEL: '// &
@@ -841,8 +841,8 @@ contains
           if(DoSaveLogfile)then
              nfile=max(nfile,logfile_)
              call read_var('StringLog', StringLog)
-             call read_var('DnSaveLogfile', DnOutput_I(logfile_))
-             call read_var('DtSaveLogfile', DtOutput_I(logfile_))
+             call read_var('DnSaveLogfile', Output_I(logfile_) % Dn)
+             call read_var('DtSaveLogfile', Output_I(logfile_) % Dt)
 
              ! Log variables
              if(index(StringLog,'VAR')>0 .or. index(StringLog,'var')>0)then
@@ -921,10 +921,9 @@ contains
           call read_var('nPlotFile', nPlotFileRead)
           if(nPlotFileRead < nPlotFile)then
              ! Disable plotting files with index greater than the new nPlotFile
-             DnOutput_I(plot_+nPlotFileRead+1:plot_+nPlotFile) = -1
-             DtOutput_I(plot_+nPlotFileRead+1:plot_+nPlotFile) = -1.0
+             Output_I(plot_+nPlotFileRead+1:plot_+nPlotFile) = &
+                  FreqType(.false., -1, -1.0, 0, 0.0)
              nStepOutputLast_I(plot_+nPlotFileRead+1:plot_+nPlotFile) = -1
-             iTimeOutputLast_I(plot_+nPlotFileRead+1:plot_+nPlotFile) = -1
           end if
           nFile = max(nFile, plot_ + nPlotFileRead)
           if (nFile > MaxFile .or. nPlotFileRead > MaxPlotFile) call stop_mpi(&
@@ -945,8 +944,8 @@ contains
              call read_var('StringPlot', StringPlot)
 
              ! Plotting frequency
-             call read_var('DnSavePlot', DnOutput_I(iFile))
-             call read_var('DtSavePlot', DtOutput_I(iFile))
+             call read_var('DnSavePlot', Output_I(iFile) % Dn)
+             call read_var('DtSavePlot', Output_I(iFile) % Dt)
 
              ! Default resolution (original AMR grid)
              PlotDx_DI(:,iFile) = -1.0
@@ -1221,8 +1220,7 @@ contains
                       NameInstrument = StringInstrument_I(iInstrument)(i+1:)
 
                       ! plotting frequency is the same as iFile
-                      DnOutput_I(iFileInstrument) = DnOutput_I(iFile)
-                      DtOutput_I(iFileInstrument) = DtOutput_I(iFile)
+                      Output_I(iFileInstrument) = Output_I(iFile)
                       TypePlot_I(iFileInstrument) = TypePlotArea//'_'// &
                            trim(NameSat)//'_'//trim(NameInstrument)
                       PlotDx_DI(:,iFileInstrument) = -1
@@ -1710,8 +1708,8 @@ contains
              do iFile = Plot_+ 1, Plot_+ nPlotFile
                 write(*,*) '----------------------------------------'
                 write(*,*) ' iFile        =', iFile
-                write(*,*) ' DnOutput_I    =', DnOutput_I(iFile)
-                write(*,*) ' DtOutput_I    =', DtOutput_I(iFile)
+                write(*,*) ' Output_I%Dn   =', Output_I(iFile) % Dn
+                write(*,*) ' Output_I%Dt   =', Output_I(iFile) % Dt
                 write(*,*) ' TypePlot_I    =', TypePlot_I(iFile)
                 write(*,*) ' TypePlotFormat_I    =', TypePlotFormat_I(iFile)
                 write(*,*) ' TypeFile     =', TypeFile_I(iFile)
@@ -2767,8 +2765,8 @@ contains
           end if
 
        case("#HELIOUPDATEB0")
-          call read_var('DtUpdateB0', DtUpdateB0)
-          DoUpdateB0 = DtUpdateB0 > 0.0
+          call read_var('DtUpdateB0', UpdateB0 % Dt)
+          UpdateB0 % DoThis = UpdateB0 % Dt > 0.0
 
        case("#HELIODIPOLE")
           if(.not.is_first_session())CYCLE READPARAM
@@ -3202,8 +3200,8 @@ contains
 
       ! Do not update B0 except in GM
       if(NameThisComp /= 'GM')then
-         DoUpdateB0 = .false.
-         DtUpdateB0 = -1.0
+         UpdateB0 % DoThis = .false.
+         UpdateB0 % Dt     = -1.0
       end if
 
       ! Initialize StartTime to the default values

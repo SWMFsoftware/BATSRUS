@@ -10,6 +10,7 @@ module ModBatsrusMethods
        iProc
   use ModUpdateStateFast, ONLY: sync_cpu_gpu
   use ModBatsrusUtility, ONLY: stop_mpi
+  use ModFreq, ONLY: is_time_to, adjust_freq
 
   implicit none
 
@@ -385,7 +386,8 @@ contains
 
     use ModMain, ONLY: iSignRotationIC, UseUserPerturbation, &
          UseRadDiffusion, UseHeatConduction, UseIonHeatConduction, &
-         UseProjection, UseConstrainB,  UseLocalTimeStepNew
+         UseProjection, UseConstrainB,  UseLocalTimeStepNew, &
+         nStep, tSimulation, IsTimeAccurate
     use ModAdvance, ONLY: UseElectronPressure, UseAnisoPressure, &
          State_VGB
     use ModSetInitialCondition, ONLY: add_rotational_velocity
@@ -407,6 +409,7 @@ contains
     use ModTimeStepControl, ONLY: TimeSimulationOldCheck
     use ModFieldLineThread, ONLY: UseFieldLineThreads, set_threads
     use EEE_ModCommonVariables, ONLY: UseCme
+    use ModB0, ONLY: UpdateB0
 
     logical:: DoTest
     character(len=*), parameter:: NameSub = 'BATS_init_session'
@@ -478,6 +481,10 @@ contains
 
     if(UseProjection)call project_divb
 
+    ! Line up Update B0 Dt with simulation time
+    UpdateB0 % tNext = -UpdateB0 % Dt
+    call adjust_freq(UpdateB0, nStep, tSimulation, IsTimeAccurate)
+
     call BATS_save_files('INITIAL')
 
     ! save initial restart series
@@ -516,7 +523,7 @@ contains
     use ModLaserHeating, ONLY: add_laser_heating
     use ModVarIndexes, ONLY: Te0_
     use ModMessagePass, ONLY: exchange_messages
-    use ModB0, ONLY: DoUpdateB0, DtUpdateB0
+    use ModB0, ONLY: UpdateB0
     use ModResistivity, ONLY: &
          UseResistivity, UseHeatExchange, calc_heat_exchange
     use ModMultiFluid, ONLY: UseMultiIon
@@ -705,13 +712,9 @@ contains
     if(DoTest)write(*,*)NameSub,' iProc,new nStep,tSimulation=',&
          iProc,nStep,tSimulation
 
-    if(DoUpdateB0)then
-       ! dB0/dt term is added at the DtUpdateB0 frequency
-
-       if(int(tSimulation/DtUpdateB0) >  &
-            int((tSimulation - Dt*No2Si_V(UnitT_))/DtUpdateB0)) &
-            call update_b0
-    end if
+    ! dB0/dt term is added at the UpdateB0 % Dt frequency
+    if(is_time_to(UpdateB0, nStep, tSimulation, IsTimeAccurate)) &
+         call update_b0
 
     if(UseBody2Orbit) then
        call update_secondbody
@@ -881,7 +884,9 @@ contains
 
     character(len=len(TypeSaveIn)) :: TypeSave
     logical :: DoExchangeAgain, DoAssignNodeNumbers, IsFound, DoSaveRestartTmp
+    logical :: DoSaveNow
     integer :: iFile
+    real :: tSimulationFile
 
     logical:: DoTest
     character(len=*), parameter:: NameSub = 'BATS_save_files'
@@ -896,36 +901,41 @@ contains
 
     select case(TypeSave)
     case('INITIAL')
-       ! Do not save current step or time
-       where(DnOutput_I >= 0 .or. DtOutput_I > 0.0)nStepOutputLast_I = nStep
+       DoSaveNow = DoSaveInitial .or. (IsTimeAccurate .and. tSimulation == 0.0)
+       do iFile = 1, nFile
+          Output_I(iFile) % DoThis = &
+               Output_I(iFile) % Dn >= 0 .or. Output_I(iFile) % Dt > 0.0
+          if(.not.Output_I(iFile) % DoThis) CYCLE
 
-       ! Initialize last save times
-       where(DtOutput_I > 0.0) &
-            iTimeOutputLast_I = int(tSimulation/DtOutput_I)
-       if(UseSatelliteTimeOffset)then
-          where(DtOutput_I(Satellite_+1:Satellite_+nSatellite) > 0.0) &
-               iTimeOutputLast_I(Satellite_+1:Satellite_+nSatellite) &
-               = int((tSimulation + TimeSatOffset_I(1:nSatellite)) &
-               /DtOutput_I(Satellite_+1:Satellite_+nSatellite))
-       end if
-       ! DoSaveInitial may be set to true in the #SAVEINITIAL command
-       if(DoSaveInitial .or. (IsTimeAccurate .and. tSimulation == 0.0))then
-          if(DoSaveInitial)then
-             ! Save all (except restart files)
-             nStepOutputLast_I = -1
-             iTimeOutputLast_I = -1
-          else
-             ! Save only those with a positive time frequency
-             where(DtOutput_I>0.)
-                nStepOutputLast_I = -1
-                iTimeOutputLast_I = -1
-             end where
+          ! Do not save current step or time
+          nStepOutputLast_I(iFile) = nStep
+
+          ! Initialize last save times
+          tSimulationFile = tSimulation
+          if(UseSatelliteTimeOffset .and. iFile > Satellite_ &
+               .and. iFile <= Satellite_ + nSatellite) tSimulationFile = &
+               tSimulation + TimeSatOffset_I(iFile-Satellite_)
+
+          Output_I(iFile) % nNext = -Output_I(iFile) % Dn
+          Output_I(iFile) % tNext = -Output_I(iFile) % Dt
+          call adjust_freq(Output_I(iFile), nStep, tSimulationFile, &
+               IsTimeAccurate)
+
+          ! Save all (except restart files)
+          if(.not.DoSaveNow .or. iFile == restart_) CYCLE
+          ! Save only those with a positive time frequency
+          if(.not.DoSaveInitial .and. Output_I(iFile) % Dt <= 0.0) CYCLE
+
+          nStepOutputLast_I(iFile) = -1
+          if(Output_I(iFile) % Dt > 0.0) Output_I(iFile) % tNext = &
+               min(tSimulationFile, &
+               Output_I(iFile) % tNext - Output_I(iFile) % Dt)
+          if(Output_I(iFile) % Dn > 0)then
+             if(modulo(nStep, Output_I(iFile) % Dn) == 0) &
+                  Output_I(iFile) % nNext = nStep
           end if
-          ! Do not save restart file in any case
-          if(DnOutput_I(restart_) >= 0 .or. DtOutput_I(restart_) > 0.0) &
-               nStepOutputLast_I(restart_) = nStep
-          call save_files
-       end if
+       end do
+       if(DoSaveNow) call save_files
        ! Set back to default value (for next session)
        DoSaveInitial = .false.
     case('FINAL')
@@ -976,34 +986,14 @@ contains
             tSimulationBackup = tSimulation
             tSimulation  = tSimulation + TimeSatOffset_I(iFile-Satellite_)
          end if
-         if(DnOutput_I(iFile) >= 0)then
-            if(DnOutput_I(iFile) == 0)then
-               if(DoPlotThread .and. iFile > plot_&
-                    .and. iFile <= plot_ + nPlotFile)then
-                  call save_threads_for_plot
-                  DoPlotThread = .false.
-               end if
-               call save_file
-
-            else if(mod(nStep,DnOutput_I(iFile)) == 0)then
-               if(DoPlotThread .and. iFile > plot_&
-                    .and. iFile <= plot_ + nPlotFile)then
-                  call save_threads_for_plot
-                  DoPlotThread = .false.
-               end if
-               call save_file
+         if(is_time_to(Output_I(iFile), nStep, tSimulation, &
+              IsTimeAccurate .and. Output_I(iFile) % Dn < 0))then
+            if(DoPlotThread .and. iFile > plot_ &
+                 .and. iFile <= plot_ + nPlotFile)then
+               call save_threads_for_plot
+               DoPlotThread = .false.
             end if
-         else if(IsTimeAccurate .and. DtOutput_I(iFile) > 0.0)then
-            if(int(tSimulation/DtOutput_I(iFile)) &
-                 > iTimeOutputLast_I(iFile))then
-               iTimeOutputLast_I(iFile) = int(tSimulation/DtOutput_I(iFile))
-               if(DoPlotThread .and. iFile > plot_ &
-                    .and. iFile <= plot_ + nPlotFile)then
-                  call save_threads_for_plot
-                  DoPlotThread = .false.
-               end if
-               call save_file
-            end if
+            call save_file
          end if
          if(UseSatelliteTimeOffset .and. iFile > Satellite_ &
               .and. iFile <= Satellite_ + nSatellite) &
@@ -1058,8 +1048,9 @@ contains
       ! is saved here before and it is restored after the loop.
       real :: tSimulationBackup = 0.0
       !------------------------------------------------------------------------
-      if(nStep <= nStepOutputLast_I(iFile) .and.&
-           (DnOutput_I(iFile) >= 0 .or. DtOutput_I(iFile) > 0.0)) RETURN
+      if(nStep <= nStepOutputLast_I(iFile) .and. &
+           (Output_I(iFile) % Dn >= 0 .or. Output_I(iFile) % Dt > 0.0)) &
+           RETURN
 
 #ifdef _OPENACC
       ! Check if this is a satellite file that requires less copying
@@ -1278,7 +1269,7 @@ contains
                   call set_satellite_flags(iSat)
                   ! write for ALL the points of trajectory cut
                   call write_logfile(iSat,iFile)
-                  tSimulation = tSimulation + DtOutput_I(iSat+Satellite_)
+                  tSimulation = tSimulation + Output_I(iSat+Satellite_) % Dt
                end do
                tSimulation = tSimulationBackup    ! ... Restore
                iPointCurrentSat_I(iSat) = 1

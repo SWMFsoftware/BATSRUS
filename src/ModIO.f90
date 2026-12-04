@@ -6,6 +6,7 @@ module ModIO
   use ModSize
   use ModIoUnit, ONLY: UnitTmp_, STDOUT_
   use ModVarIndexes, ONLY: nVar
+  use ModFreq, ONLY: FreqType
 
   implicit none
   SAVE
@@ -119,10 +120,8 @@ module ModIO
   integer :: nFile=0, nPlotFile=0
 
   ! Saving frequencies and the last saved time step and snapshot number
-  real ::    DtOutput_I(MaxFile) = -1.0
-  integer :: DnOutput_I(MaxFile) = -1
+  type(FreqType) :: Output_I(MaxFile) = FreqType(.false., -1, -1.0, 0, 0.0)
   integer :: nStepOutputLast_I(MaxFile) = -1
-  integer :: iTimeOutputLast_I(MaxFile) = -1
 
   ! Frequency of writing progress reports in terms of time steps
   integer :: DnProgressShort=10, DnProgressLong=100

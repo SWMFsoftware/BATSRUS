@@ -532,10 +532,10 @@ point northward as usual.
 </command>
 
 <command name="UPDATEB0" if="$_IsStandAlone">
-  <parameter name="DtUpdateB0" type="real" min="-1" default="0.0001" />
+  <parameter name="DtUpdateB0" type="real" min="-1" default="5.0" />
 
 #UPDATEB0
-0.0001			DtUpdateB0
+5.0			DtUpdateB0
 
 The DtUpdateB0 variable determines how often the position of
 the magnetic axis is recalculated. A negative value indicates that
@@ -546,8 +546,8 @@ field can be costly. Since the magnetic field moves relatively
 slowly as the planet rotates around, it may not be necessary
 to continuously update the magnetic field orientation.
 
-The default value is 0.0001, which means that the magnetic axis
-is continuously followed.
+The default value is 5.0, which means that the magnetic axis
+is updated every 5 seconds of simulation time.
 </command>
 
 <command name="IDEALAXES" if="$_IsStandAlone">
@@ -11387,7 +11387,7 @@ Default is UseSaMhd false.
 </command>
 
 <command name="HELIOUPDATEB0" if="$NameComp ne 'GM'">
-  <parameter name="DtUpdateB0" type="real" min="-1" default="0.0001"/>
+  <parameter name="DtUpdateB0" type="real" min="-1" default="-1.0"/>
 
 #HELIOUPDATEB0
 -1.0			DtUpdateB0 [s]
