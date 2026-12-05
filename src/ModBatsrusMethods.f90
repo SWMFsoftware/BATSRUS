@@ -11,6 +11,7 @@ module ModBatsrusMethods
   use ModUpdateStateFast, ONLY: sync_cpu_gpu
   use ModBatsrusUtility, ONLY: stop_mpi
   use ModFreq, ONLY: is_time_to, adjust_freq
+  use ModNumConst, ONLY: cTiny
 
   implicit none
 
@@ -482,8 +483,7 @@ contains
     if(UseProjection)call project_divb
 
     ! Line up Update B0 Dt with simulation time
-    UpdateB0 % tNext = -UpdateB0 % Dt
-    call adjust_freq(UpdateB0, nStep, tSimulation, IsTimeAccurate)
+    call adjust_freq(UpdateB0, nStep, tSimulation+cTiny, IsTimeAccurate)
 
     call BATS_save_files('INITIAL')
 
@@ -918,7 +918,7 @@ contains
 
           Output_I(iFile) % nNext = -Output_I(iFile) % Dn
           Output_I(iFile) % tNext = -Output_I(iFile) % Dt
-          call adjust_freq(Output_I(iFile), nStep, tSimulationFile, &
+          call adjust_freq(Output_I(iFile), nStep, tSimulationFile+cTiny, &
                IsTimeAccurate)
 
           ! Save all (except restart files)
