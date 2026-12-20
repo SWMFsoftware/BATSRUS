@@ -7596,6 +7596,14 @@ VelCrit, further check the value of pRatio. If pRatio is
 larger/smaller that pCritLow/pCritHigh, then a low/high order face
 value will be used, otherwise, use a linear combination of the low and
 high order value.
+
+With the high order resolution change (UseHighResChange true in #SCHEME5)
+the ghost cells at the resolution changes also follow the low order
+criterion set by this command or by #LOWORDERREGION or near a body:
+where the face values are low order, the ghost cells of the fine block
+are set to the coarse cell value (first order prolongation)
+and the ghost cells of the coarse block are set to the average of the
+fine cells instead of the high order prolongation and restriction.
 </command>
 
 <command name="SCHEME5">
