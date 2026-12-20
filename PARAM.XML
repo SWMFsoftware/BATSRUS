@@ -7674,6 +7674,136 @@ The default may be overwritten with this command after the #SCHEME and #SCHEME5
 commands.
 </command>
 
+<command name="LIMITFLUXCORRECTION">
+  <parameter name="UseLimitCorrect" type="logical" default="F"/>
+  <if expr="$UseLimitCorrect">
+    <parameter name="JumpCorrectMin" type="real" min="0" default="0.05"/>
+    <parameter name="JumpCorrectMax" type="real" min="$JumpCorrectMin"
+	       default="0.2"/>
+    <parameter name="cThirdCorrect" type="real" min="0" default="0.25"/>
+  </if>
+
+#LIMITFLUXCORRECTION
+T		UseLimitCorrect
+0.05		JumpCorrectMin (read if UseLimitCorrect is true)
+0.2		JumpCorrectMax (read if UseLimitCorrect is true)
+0.25		cThirdCorrect  (read if UseLimitCorrect is true)
+
+The 5th order finite difference scheme (see #SCHEME5 with UseFDFaceFlux
+and DoCorrectFace both true) adds a high order correction to the face flux
+based on the second and fourth differences of the cell centered fluxes.
+This correction is not limited, and it can produce negative pressure and
+density at strong shocks and other discontinuities even on a uniform grid.
+
+If UseLimitCorrect is true, the correction is multiplied with a coefficient
+between 0 and 1 that depends on a non-smoothness indicator calculated
+for the density, pressure, velocity and magnetic field. The indicator
+is the maximum of the jump between the limited left and right face states
+and cThirdCorrect times the third difference of the cell centered states
+in the 4-cell stencil around the face, both divided by the sum of the
+differences of the cell centered states in the same stencil.
+The first term detects a discontinuity at the face, the second one
+detects discontinuities inside the stencil of the flux correction.
+For smooth solutions the indicator is very small, at
+discontinuities it is of order unity. The full correction is applied
+if the indicator is below JumpCorrectMin, no correction is applied above
+JumpCorrectMax, and the coefficient changes linearly in between.
+The convergence rate for smooth solutions is not affected.
+
+The default is UseLimitCorrect false.
+</command>
+
+<command name="LIMITCONSERVEFLUX">
+  <parameter name="UseLimitConsFlux" type="logical" default="F"/>
+  <if expr="$UseLimitConsFlux">
+    <parameter name="JumpConsMin" type="real" min="0" default="0.05"/>
+    <parameter name="JumpConsMax" type="real" min="$JumpConsMin"
+	       default="0.2"/>
+  </if>
+
+#CONSERVEFLUX
+T		DoConserveFlux
+
+#LIMITCONSERVEFLUX
+T		UseLimitConsFlux
+0.01		JumpConsMin (read if UseLimitConsFlux is true)
+0.05		JumpConsMax (read if UseLimitConsFlux is true)
+
+The 5th order finite difference scheme is not conservative at resolution
+changes by default (see #CONSERVEFLUX), because replacing the flux of the
+coarse face with the sum of the fine face fluxes reduces the order of
+accuracy. On the other hand, mass, momentum and energy are not conserved
+when a shock crosses the resolution change, which can result in
+large errors and instabilities.
+
+If UseLimitConsFlux is true (and DoConserveFlux is also true),
+the coarse face flux is replaced with the fine fluxes only where the
+solution is not smooth. The switch is based on the same ratio as described
+for the #LIMITFLUXCORRECTION command: the original high order coarse flux
+is used below JumpConsMin, the conservative flux is used above JumpConsMax,
+and the two fluxes are linearly combined in between.
+This command has to be after the #SCHEME5 command in the PARAM.in file
+together with #CONSERVEFLUX.
+
+The default is UseLimitConsFlux false.
+</command>
+
+<command name="PRIMITIVERESCHANGE">
+  <parameter name="UsePrimitiveResChange" type="logical" default="F"/>
+
+#PRIMITIVERESCHANGE
+T		UsePrimitiveResChange
+
+The high order resolution change algorithm (UseHighResChange true in
+#SCHEME5) interpolates and limits each state variable independently
+to fill in the ghost cells. If density and momentum are interpolated
+independently at a discontinuity, the velocity in the ghost cell can be
+outside the range of the velocities of the cells used in the interpolation,
+which can result in an instability. If UsePrimitiveResChange is true,
+the velocity is interpolated instead of the momentum.
+
+The default is UsePrimitiveResChange false.
+</command>
+
+<command name="GHOSTJUMP">
+  <parameter name="UseGhostJump" type="logical" default="F"/>
+  <if expr="$UseGhostJump">
+    <parameter name="GhostJumpMin" type="real" min="0" max="1" default="0.2"/>
+    <parameter name="GhostJumpMax" type="real" min="$GhostJumpMin" max="1"
+	       default="0.5"/>
+  </if>
+
+#GHOSTJUMP
+T		UseGhostJump
+0.2		GhostJumpMin (read if UseGhostJump is true)
+0.5		GhostJumpMax (read if UseGhostJump is true)
+
+With the high order resolution change (UseHighResChange true in #SCHEME5)
+the ghost cells at resolution changes are filled with high order
+prolongation and restriction, except where the face values are switched
+to low order by the #ADAPTIVELOWORDER or #LOWORDERREGION commands or
+near a body: there the ghost cells of the fine block are set to the
+coarse cell value (first order prolongation) and the ghost cells of the
+coarse block to the average of the fine cells.
+
+If UseGhostJump is true, the face ghost cells of the fine block are
+also set to the value of the coarse cell where
+the density or pressure (or other positive variable) changes a lot
+between neighboring cells of the prolongation stencil in the direction
+normal to the resolution change (3 coarse and 3 fine cells). The relative
+jump is defined as |a-b|/(a+b). The high order prolongation
+is used below GhostJumpMin, the first order prolongation is used above
+GhostJumpMax and the two are linearly combined in between.
+The default values 0.2 and 0.5 correspond to factors of 1.5 and 3 between
+the neighboring values, respectively. This option does not depend on
+the low order criterion, so it also acts at contact discontinuities.
+The reason is that the limited high order prolongation across a
+discontinuity is not conservative: the average of the fine ghost cells
+is not the coarse cell value.
+
+Default is false.
+</command>
+
 <command name="NONCONSERVATIVE">
   <parameter name="UseNonConservative" type="logical" default="F"/>
 #NONCONSERVATIVE

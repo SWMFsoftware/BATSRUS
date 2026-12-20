@@ -21,6 +21,13 @@ module ModMessagePass
   ! True if it is sufficient to fill in the fine ghost cells with a single
   ! layer of the coarse cell values. Set in ModSetParameters.
   logical, public:: DoOneCoarserLayer = .true.
+
+  ! If true, the velocity is interpolated instead of the momentum
+  ! at the high order resolution changes. This keeps the velocity
+  ! in the ghost cells within the range of the neighboring velocities
+  ! at discontinuities. Set in ModSetParameters.
+  logical, public:: UsePrimitiveResChange = .false.
+
   character(len=*), parameter:: NameMod = 'ModMessagePass'
 contains
   !============================================================================
@@ -40,6 +47,7 @@ contains
     use ModEnergy, ONLY: limit_pressure
     use ModCoordTransform, ONLY: rot_xyz_sph
     use ModParticleMover, ONLY:  UseBoundaryVdf, set_boundary_vdf
+    use ModMultiFluid, ONLY: iRho_I, iRhoUx_I, iRhoUz_I
     use ModBuffer, ONLY: fill_in_from_buffer, set_buffer_transform
     use ModUpdateStateFast, ONLY: set_boundary_fast, sync_cpu_gpu
 
@@ -68,6 +76,8 @@ contains
     integer :: iBlock
 
     logical :: UseHighResChangeNow
+    logical :: DoPassVelocity
+    integer :: iFluid, iRho, iRhoUx, iRhoUz
 
     logical :: IsFound
 
@@ -170,6 +180,27 @@ contains
             State_VGB(iVarTest,iTest,jTest,kTest,iBlockTest)
     end if
 
+    DoPassVelocity = UsePrimitiveResChange .and. UseHighResChangeNow &
+         .and. .not.(UseOrder2 .or. nOrderProlong > 1)
+    if(DoPassVelocity)then
+       ! Convert momentum to velocity
+       !$omp parallel do private(iRho, iRhoUx, iRhoUz)
+       do iBlock = 1, nBlock
+          if (Unused_B(iBlock)) CYCLE
+          do iFluid = 1, nFluid
+             iRho = iRho_I(iFluid)
+             iRhoUx = iRhoUx_I(iFluid); iRhoUz = iRhoUz_I(iFluid)
+             do k=MinK,MaxK; do j=MinJ,MaxJ; do i=MinI,MaxI
+                if(State_VGB(iRho,i,j,k,iBlock) <= 0.0) CYCLE
+                State_VGB(iRhoUx:iRhoUz,i,j,k,iBlock) = &
+                     State_VGB(iRhoUx:iRhoUz,i,j,k,iBlock) &
+                     /State_VGB(iRho,i,j,k,iBlock)
+             end do; end do; end do
+          end do
+       end do
+       !$omp end parallel do
+    end if
+
     if (UseOrder2 .or. nOrderProlong > 1) then
        call sync_cpu_gpu('change on GPU', NameSub, State_VGB)
        if(DoTest) write(*,*) NameSub,' call 1 of message_pass_cell'
@@ -210,6 +241,25 @@ contains
             UseOpenACCIn=.true., &
             iDecomposition=iNewDecomposition)
     end if
+    if(DoPassVelocity)then
+       ! Convert velocity back to momentum
+       !$omp parallel do private(iRho, iRhoUx, iRhoUz)
+       do iBlock = 1, nBlock
+          if (Unused_B(iBlock)) CYCLE
+          do iFluid = 1, nFluid
+             iRho = iRho_I(iFluid)
+             iRhoUx = iRhoUx_I(iFluid); iRhoUz = iRhoUz_I(iFluid)
+             do k=MinK,MaxK; do j=MinJ,MaxJ; do i=MinI,MaxI
+                if(State_VGB(iRho,i,j,k,iBlock) <= 0.0) CYCLE
+                State_VGB(iRhoUx:iRhoUz,i,j,k,iBlock) = &
+                     State_VGB(iRhoUx:iRhoUz,i,j,k,iBlock) &
+                     *State_VGB(iRho,i,j,k,iBlock)
+             end do; end do; end do
+          end do
+       end do
+       !$omp end parallel do
+    end if
+
     ! If the grid changed, fix iBoundary_GB
     ! This could/should be done where the grid is actually being changed,
     ! for example in load_balance

@@ -213,6 +213,18 @@ module ModAdvance
   real, allocatable:: FluxCenter_VGD(:,:,:,:,:)
   !$omp threadprivate( FluxCenter_VGD )
 
+  ! Jump of the left and right face states relative to the variation of
+  ! the cell centered states for the faces in the 3 directions.
+  ! It is small for smooth solution and order 1 at discontinuities.
+  ! Used to limit the high order flux correction. If UseLimitConsFlux is true,
+  ! the conservative flux from the fine side of the resolution change
+  ! is used with weight 0 if the ratio is below JumpConsMin, with weight 1
+  ! above JumpConsMax, and a linearly changing weight in between.
+  real, allocatable:: JumpRatio_GD(:,:,:,:)
+  !$omp threadprivate( JumpRatio_GD )
+  logical:: UseLimitConsFlux = .false.
+  real:: JumpConsMin = 0.05, JumpConsMax = 0.2
+
   ! Magnetic field cross area vector for J x B source term in multi-ion MHD
   real, allocatable:: &
        bCrossArea_DX(:,:,:,:), bCrossArea_DY(:,:,:,:), bCrossArea_DZ(:,:,:,:)
@@ -391,6 +403,7 @@ contains
     if(allocated(Efield_DGB))       deallocate(Efield_DGB)
     if(allocated(Source_VCB))       deallocate(Source_VCB)
     if(allocated(FluxCenter_VGD))   deallocate(FluxCenter_VGD)
+    if(allocated(JumpRatio_GD))     deallocate(JumpRatio_GD)
     if(allocated(IsLowOrderOnly_B)) deallocate(IsLowOrderOnly_B)
     if(allocated(LowOrderCrit_XB))  deallocate(LowOrderCrit_XB)
     if(allocated(LowOrderCrit_YB))  deallocate(LowOrderCrit_YB)

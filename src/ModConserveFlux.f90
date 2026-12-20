@@ -15,7 +15,8 @@ module ModConserveFlux
        Flux_VXI, Flux_VYI, Flux_VZI, &
        UnFirst_, UnLast_,  Vdt_, BnL_, BnR_, LogAlfven_, nFaceValue, &
        LeftState_VX, LeftState_VY, LeftState_VZ, &
-       RightState_VX, RightState_VY, RightState_VZ
+       RightState_VX, RightState_VY, RightState_VZ, &
+       JumpRatio_GD, UseLimitConsFlux, JumpConsMin, JumpConsMax
 
   !    UseMhdMomentumFlux, MhdFlux_VX, MhdFlux_VY, MhdFlux_VZ
 
@@ -306,8 +307,42 @@ contains
 
       integer:: j, k
 
-      real :: Rho, FullB_D(3)
+      real :: Rho, FullB_D(3), Weight, BnL, BnR
       !------------------------------------------------------------------------
+      if(UseLimitConsFlux .and. allocated(JumpRatio_GD))then
+         ! Combine the conservative flux from the fine side with the
+         ! high order flux of the coarse block. The weight of the high
+         ! order flux is 1 in smooth regions and 0 at discontinuities.
+         do k = 1, nK; do j = 1, nJ
+            Weight = max(0.0, min(1.0, &
+                 (JumpConsMax - JumpRatio_GD(lFaceTo,j,k,1)) &
+                 /(JumpConsMax - JumpConsMin)))
+            if(Weight <= 0.0) CYCLE
+            CorrectedFlux_VXB(1:Vdt_,j,k,lFaceFrom,iBlock) = &
+                 (1 - Weight)*CorrectedFlux_VXB(1:Vdt_,j,k,lFaceFrom,iBlock) &
+                 + Weight*Flux_VXI(1:Vdt_,lFaceTo,j,k,1)
+            if(.not.UseB) CYCLE
+            if(IsCartesian)then
+               BnL = LeftState_VX(Bx_,lFaceTo,j,k)
+               BnR = RightState_VX(Bx_,lFaceTo,j,k)
+            elseif(IsRzGeometry)then
+               BnL = LeftState_VX(Bx_,lFaceTo,j,k) &
+                    *CellFace_DFB(1,lFaceTo,j,k,iBlock)
+               BnR = RightState_VX(Bx_,lFaceTo,j,k) &
+                    *CellFace_DFB(1,lFaceTo,j,k,iBlock)
+            else
+               BnL = dot_product(LeftState_VX(Bx_:B_+nDim,lFaceTo,j,k), &
+                    FaceNormal_DDFB(:,1,lFaceTo,j,k,iBlock))
+               BnR = dot_product(RightState_VX(Bx_:B_+nDim,lFaceTo,j,k), &
+                    FaceNormal_DDFB(:,1,lFaceTo,j,k,iBlock))
+            end if
+            CorrectedFlux_VXB(BnL_,j,k,lFaceFrom,iBlock) = Weight*BnL + &
+                 (1 - Weight)*CorrectedFlux_VXB(BnL_,j,k,lFaceFrom,iBlock)
+            CorrectedFlux_VXB(BnR_,j,k,lFaceFrom,iBlock) = Weight*BnR + &
+                 (1 - Weight)*CorrectedFlux_VXB(BnR_,j,k,lFaceFrom,iBlock)
+         end do; end do
+      end if
+
       do k = 1, nK; do j = 1, nJ
          if (.not.Used_GB(lFaceTo-1, j, k, iBlock)) CYCLE
          if (.not.Used_GB(lFaceTo  , j, k, iBlock)) CYCLE
@@ -364,8 +399,37 @@ contains
 
       integer:: i, k
 
-      real :: Rho, FullB_D(3)
+      real :: Rho, FullB_D(3), Weight, BnL, BnR
       !------------------------------------------------------------------------
+      if(UseLimitConsFlux .and. allocated(JumpRatio_GD))then
+         ! Combine the conservative flux from the fine side with the
+         ! high order flux of the coarse block. The weight of the high
+         ! order flux is 1 in smooth regions and 0 at discontinuities.
+         do k = 1, nK; do i = 1, nI
+            Weight = max(0.0, min(1.0, &
+                 (JumpConsMax - JumpRatio_GD(i,lFaceTo,k,2)) &
+                 /(JumpConsMax - JumpConsMin)))
+            if(Weight <= 0.0) CYCLE
+            CorrectedFlux_VYB(1:Vdt_,i,k,lFaceFrom,iBlock) = &
+                 (1 - Weight)*CorrectedFlux_VYB(1:Vdt_,i,k,lFaceFrom,iBlock) &
+                 + Weight*Flux_VYI(1:Vdt_,i,lFaceTo,k,1)
+            if(.not.UseB) CYCLE
+            if(IsCartesianGrid)then
+               BnL = LeftState_VY(By_,i,lFaceTo,k)
+               BnR = RightState_VY(By_,i,lFaceTo,k)
+            else
+               BnL = dot_product(LeftState_VY(Bx_:B_+nDim,i,lFaceTo,k), &
+                    FaceNormal_DDFB(:,2,i,lFaceTo,k,iBlock))
+               BnR = dot_product(RightState_VY(Bx_:B_+nDim,i,lFaceTo,k), &
+                    FaceNormal_DDFB(:,2,i,lFaceTo,k,iBlock))
+            end if
+            CorrectedFlux_VYB(BnL_,i,k,lFaceFrom,iBlock) = Weight*BnL + &
+                 (1 - Weight)*CorrectedFlux_VYB(BnL_,i,k,lFaceFrom,iBlock)
+            CorrectedFlux_VYB(BnR_,i,k,lFaceFrom,iBlock) = Weight*BnR + &
+                 (1 - Weight)*CorrectedFlux_VYB(BnR_,i,k,lFaceFrom,iBlock)
+         end do; end do
+      end if
+
       do k = 1, nK; do i = 1, nI
          if (.not.Used_GB(i, lFaceTo-1, k, iBlock))CYCLE
          if (.not.Used_GB(i, lFaceTo  , k, iBlock))CYCLE
@@ -410,8 +474,37 @@ contains
 
       integer:: i, j
 
-      real :: Rho, FullB_D(3)
+      real :: Rho, FullB_D(3), Weight, BnL, BnR
       !------------------------------------------------------------------------
+      if(UseLimitConsFlux .and. allocated(JumpRatio_GD))then
+         ! Combine the conservative flux from the fine side with the
+         ! high order flux of the coarse block. The weight of the high
+         ! order flux is 1 in smooth regions and 0 at discontinuities.
+         do j = 1, nJ; do i = 1, nI
+            Weight = max(0.0, min(1.0, &
+                 (JumpConsMax - JumpRatio_GD(i,j,lFaceTo,3)) &
+                 /(JumpConsMax - JumpConsMin)))
+            if(Weight <= 0.0) CYCLE
+            CorrectedFlux_VZB(1:Vdt_,i,j,lFaceFrom,iBlock) = &
+                 (1 - Weight)*CorrectedFlux_VZB(1:Vdt_,i,j,lFaceFrom,iBlock) &
+                 + Weight*Flux_VZI(1:Vdt_,i,j,lFaceTo,1)
+            if(.not.UseB) CYCLE
+            if(IsCartesianGrid)then
+               BnL = LeftState_VZ(Bz_,i,j,lFaceTo)
+               BnR = RightState_VZ(Bz_,i,j,lFaceTo)
+            else
+               BnL = dot_product(LeftState_VZ(Bx_:B_+nDim,i,j,lFaceTo), &
+                    FaceNormal_DDFB(:,3,i,j,lFaceTo,iBlock))
+               BnR = dot_product(RightState_VZ(Bx_:B_+nDim,i,j,lFaceTo), &
+                    FaceNormal_DDFB(:,3,i,j,lFaceTo,iBlock))
+            end if
+            CorrectedFlux_VZB(BnL_,i,j,lFaceFrom,iBlock) = Weight*BnL + &
+                 (1 - Weight)*CorrectedFlux_VZB(BnL_,i,j,lFaceFrom,iBlock)
+            CorrectedFlux_VZB(BnR_,i,j,lFaceFrom,iBlock) = Weight*BnR + &
+                 (1 - Weight)*CorrectedFlux_VZB(BnR_,i,j,lFaceFrom,iBlock)
+         end do; end do
+      end if
+
       do j = 1, nJ; do i = 1, nI
          if(.not.Used_GB(i, j, lFaceTo-1, iBlock)) CYCLE
          if(.not.Used_GB(i, j, lFaceTo  , iBlock)) CYCLE

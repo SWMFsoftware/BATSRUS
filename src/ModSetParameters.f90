@@ -68,7 +68,8 @@ contains
          DoWriteCallSequence, StringTestSwmf => StringTest
     use ModTimeConvert, ONLY: time_int_to_real, time_real_to_int
     use ModReadParam
-    use ModMessagePass, ONLY: DoOneCoarserLayer
+    use ModMessagePass, ONLY: DoOneCoarserLayer, UsePrimitiveResChange
+    use BATL_high_order, ONLY: UseGhostJump, GhostJumpMin, GhostJumpMax
     use ModFaceValue, ONLY: &
          UseTvdResChange, UseAccurateResChange, nGUsed, &
          DoLimitMomentum, LimiterBeta, TypeLimiter, read_face_value_param, &
@@ -1922,8 +1923,19 @@ contains
        case("#MESSAGEPASS","#OPTIMIZE")
           call read_var('TypeMessagePass', TypeMessagePass)
 
-       case('#CLIMIT', '#CLIGHTWARNING')
+       case('#CLIMIT', '#CLIGHTWARNING', '#LIMITFLUXCORRECTION', &
+            '#LIMITCONSERVEFLUX')
           call read_face_flux_param(NameCommand)
+
+       case('#PRIMITIVERESCHANGE')
+          call read_var('UsePrimitiveResChange', UsePrimitiveResChange)
+
+       case('#GHOSTJUMP')
+          call read_var('UseGhostJump', UseGhostJump)
+          if(UseGhostJump)then
+             call read_var('GhostJumpMin', GhostJumpMin)
+             call read_var('GhostJumpMax', GhostJumpMax)
+          end if
 
        case('#LIGHTSPEED')
           call read_var('ClightDim', ClightDim)

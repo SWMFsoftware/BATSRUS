@@ -30,7 +30,8 @@ module ModFaceFlux
        UnFirst_, UnLast_, Vdt_, &        ! indexes for face values
        eFluid_, &                        ! index for electron fluid (nFluid+1)
        UseEfield, &                      ! electric field
-       FluxCenter_VGD, DoCorrectFace, &
+       FluxCenter_VGD, DoCorrectFace, JumpRatio_GD, UseLimitConsFlux, &
+       JumpConsMin, JumpConsMax, &
        UseLowOrder, IsLowOrderOnly_B, DoUpdate_V
   use ModPhysics, ONLY: ElectronPressureRatio, PePerPtotal, GammaElectron, &
        Gamma, GammaMinus1, InvGammaMinus1, Gamma_I, InvGammaMinus1_I
@@ -105,6 +106,18 @@ module ModFaceFlux
   ! Named conservative MHD variable indexes + pressure
   integer, parameter :: RhoMhd_=1, RhoUn_=2, RhoUt1_=3, RhoUt2_=4, &
        B1n_=5, B1t1_=6, B1t2_=7, eMhd_=8, pMhd_=9
+
+  ! Limit the high order flux correction (DoCorrectFace) near discontinuities.
+  ! The correction is fully applied if the normalized jump between the
+  ! left and right face states is less than JumpCorrectMin, it is switched
+  ! off if the jump is larger than JumpCorrectMax, and it is linearly
+  ! reduced in between.
+  logical, public:: UseLimitCorrect = .false.
+  real,    public:: JumpCorrectMin = 0.05, JumpCorrectMax = 0.2
+  real,    public:: cThirdCorrect = 0.25
+  ! Fraction of flux correction applied at the current face
+  real:: CorrectCoef = 1.0
+  !$omp threadprivate(CorrectCoef)
 
   ! Limit propagation speeds to reduce numerical diffusion
   logical, public:: UseClimit = .false.
@@ -371,6 +384,19 @@ contains
           ! Make sure Climit is negative (if it was set in a previous session)
           Climit = -1.0
        end if
+    case('#LIMITFLUXCORRECTION')
+       call read_var('UseLimitCorrect', UseLimitCorrect)
+       if(UseLimitCorrect)then
+          call read_var('JumpCorrectMin', JumpCorrectMin)
+          call read_var('JumpCorrectMax', JumpCorrectMax)
+          call read_var('cThirdCorrect', cThirdCorrect)
+       end if
+    case('#LIMITCONSERVEFLUX')
+       call read_var('UseLimitConsFlux', UseLimitConsFlux)
+       if(UseLimitConsFlux)then
+          call read_var('JumpConsMin', JumpConsMin)
+          call read_var('JumpConsMax', JumpConsMax)
+       end if
     case('#CLIGHTWARNING')
        call read_var('DoClightWarning', DoClightWarning)
        if (DoClightWarning) &
@@ -529,7 +555,12 @@ contains
 
     if(UseBorisRegion) call set_clight_face(iBlock)
 
-    if(DoCorrectFace) call calc_simple_cell_flux(iBlock)
+    if(DoCorrectFace)then
+       call calc_simple_cell_flux(iBlock)
+       if(.not.allocated(JumpRatio_GD)) allocate( &
+            JumpRatio_GD(MinI:MaxI,MinJ:MaxJ,MinK:MaxK,MaxDim))
+       JumpRatio_GD = 0.0
+    end if
 
     if(DoResChangeOnly)then
        if(DiLevel_EB(1,iBlock) == 1) &
@@ -627,6 +658,16 @@ contains
          StateLeft_V  = LeftState_VX( :,iFace,jFace,kFace)
          StateRight_V = RightState_VX(:,iFace,jFace,kFace)
 
+         if(DoCorrectFace)then
+            CorrectCoef = 1.0
+            if(UseLimitCorrect .or. UseLimitConsFlux)then
+               JumpRatio_GD(iFace,jFace,kFace,1) = jump_ratio( &
+                    State_VGB(:,iFace-2:iFace+1,jFace,kFace,iBlock))
+               if(UseLimitCorrect) CorrectCoef = correct_coef( &
+                    JumpRatio_GD(iFace,jFace,kFace,1))
+            end if
+         end if
+
          if(UseScalar)then
             call get_scalar_flux(1, Flux_VXI(Rho_,iFace,jFace,kFace,iGang))
          else
@@ -662,10 +703,17 @@ contains
                if(LowOrderCrit_XB(iFace,jFace,kFace,iBlock) &
                     >= cLowOrder) CYCLE
             endif
+            CorrectCoef = 1.0
+            if(UseLimitCorrect) CorrectCoef = correct_coef( &
+                 JumpRatio_GD(iFace,jFace,kFace,1))
+            if(CorrectCoef <= 0.0) CYCLE
             do iFlux = 1, nFlux
-               Flux_VXI(iFlux,iFace,jFace,kFace,iGang)  = correct_face_value( &
-                    Flux_VXI(iFlux,iFace,jFace,kFace,iGang),&
-                    FluxCenter_VGD(iFlux,iFace-2:iFace+1,jFace,kFace,iGang))
+               Flux_VXI(iFlux,iFace,jFace,kFace,iGang) = &
+                    Flux_VXI(iFlux,iFace,jFace,kFace,iGang) + CorrectCoef*( &
+                    correct_face_value( &
+                    Flux_VXI(iFlux,iFace,jFace,kFace,iGang), &
+                    FluxCenter_VGD(iFlux,iFace-2:iFace+1,jFace,kFace,iGang)) &
+                    - Flux_VXI(iFlux,iFace,jFace,kFace,iGang))
             enddo
          end do; end do; enddo
       endif
@@ -731,6 +779,16 @@ contains
          StateLeft_V  = LeftState_VY( :,iFace,jFace,kFace)
          StateRight_V = RightState_VY(:,iFace,jFace,kFace)
 
+         if(DoCorrectFace)then
+            CorrectCoef = 1.0
+            if(UseLimitCorrect .or. UseLimitConsFlux)then
+               JumpRatio_GD(iFace,jFace,kFace,2) = jump_ratio( &
+                    State_VGB(:,iFace,jFace-2:jFace+1,kFace,iBlock))
+               if(UseLimitCorrect) CorrectCoef = correct_coef( &
+                    JumpRatio_GD(iFace,jFace,kFace,2))
+            end if
+         end if
+
          if(UseScalar)then
             call get_scalar_flux(2, Flux_VYI(Rho_,iFace,jFace,kFace,iGang))
          else
@@ -764,11 +822,17 @@ contains
                if(LowOrderCrit_YB(iFace,jFace,kFace,iBlock) &
                     >= cLowOrder) CYCLE
             endif
+            CorrectCoef = 1.0
+            if(UseLimitCorrect) CorrectCoef = correct_coef( &
+                 JumpRatio_GD(iFace,jFace,kFace,2))
+            if(CorrectCoef <= 0.0) CYCLE
             do iFlux = 1, nFlux
-               Flux_VYI(iFlux,iFace,jFace,kFace,iGang)  = &
-                    correct_face_value(&
-                    Flux_VYI(iFlux,iFace,jFace,kFace,iGang) ,&
-                    FluxCenter_VGD(iFlux,iFace,jFace-2:jFace+1,kFace,2))
+               Flux_VYI(iFlux,iFace,jFace,kFace,iGang) = &
+                    Flux_VYI(iFlux,iFace,jFace,kFace,iGang) + CorrectCoef*( &
+                    correct_face_value( &
+                    Flux_VYI(iFlux,iFace,jFace,kFace,iGang), &
+                    FluxCenter_VGD(iFlux,iFace,jFace-2:jFace+1,kFace,2)) &
+                    - Flux_VYI(iFlux,iFace,jFace,kFace,iGang))
             enddo
          end do; end do; enddo
       end if
@@ -833,6 +897,16 @@ contains
          StateLeft_V  = LeftState_VZ( :,iFace,jFace,kFace)
          StateRight_V = RightState_VZ(:,iFace,jFace,kFace)
 
+         if(DoCorrectFace)then
+            CorrectCoef = 1.0
+            if(UseLimitCorrect .or. UseLimitConsFlux)then
+               JumpRatio_GD(iFace,jFace,kFace,3) = jump_ratio( &
+                    State_VGB(:,iFace,jFace,kFace-2:kFace+1,iBlock))
+               if(UseLimitCorrect) CorrectCoef = correct_coef( &
+                    JumpRatio_GD(iFace,jFace,kFace,3))
+            end if
+         end if
+
          if(UseScalar)then
             call get_scalar_flux(3, Flux_VZI(Rho_,iFace,jFace,kFace,iGang))
          else
@@ -865,15 +939,129 @@ contains
                     >= cLowOrder) CYCLE
             endif
 
+            CorrectCoef = 1.0
+            if(UseLimitCorrect) CorrectCoef = correct_coef( &
+                 JumpRatio_GD(iFace,jFace,kFace,3))
+            if(CorrectCoef <= 0.0) CYCLE
             do iFlux = 1, nFlux
-               Flux_VZI(iFlux,iFace,jFace,kFace,iGang) = correct_face_value( &
+               Flux_VZI(iFlux,iFace,jFace,kFace,iGang) = &
+                    Flux_VZI(iFlux,iFace,jFace,kFace,iGang) + CorrectCoef*( &
+                    correct_face_value( &
                     Flux_VZI(iFlux,iFace,jFace,kFace,iGang), &
-                    FluxCenter_VGD(iFlux,iFace,jFace,kFace-2:kFace+1,3))
+                    FluxCenter_VGD(iFlux,iFace,jFace,kFace-2:kFace+1,3)) &
+                    - Flux_VZI(iFlux,iFace,jFace,kFace,iGang))
             enddo
          end do; end do; enddo
       end if
 
     end subroutine get_flux_z
+    !==========================================================================
+    real function jump_ratio(Cell_VI)
+
+      ! Return a measure of the non-smoothness of the solution at the face,
+      ! which is used to switch off the high order flux correction.
+      ! The flux correction assumes that the face flux is a high order
+      ! accurate point value, which is true if the left and right face
+      ! states are (almost) the same. At discontinuities the limited left
+      ! and right states are very different and the unlimited correction
+      ! based on the cell centered fluxes can result in negative
+      ! pressure/density. The smoothness is measured by
+      ! 1. the jump between the left and right states StateLeft_V and
+      !    StateRight_V
+      ! 2. the third difference of the 4 cell centered values times cThird.
+      !    This detects discontinuities that are inside the stencil
+      !    of the flux correction, but not at the face itself.
+      ! Both are taken relative to the total variation of the cell centered
+      ! values. Cell_VI contains the 4 cell centered states around the face.
+
+      use ModMultiFluid, ONLY: iUx_I, iUz_I
+
+      real, intent(in):: Cell_VI(nVar,4)
+
+      ! Relative tolerance to avoid amplifying round-off errors
+      real, parameter:: cTol = 1e-6
+
+      integer:: iFluid, iRho, iUx, iUz, iP
+      real:: Ratio, u_DI(3,4), Sound
+      !------------------------------------------------------------------------
+      Ratio = 0.0
+      do iFluid = iFluidMin, iFluidMax
+         iRho = iRho_I(iFluid)
+         iUx  = iUx_I(iFluid); iUz = iUz_I(iFluid)
+         iP   = iP_I(iFluid)
+
+         ! Density
+         Ratio = max(Ratio, ratio_scalar( &
+              StateRight_V(iRho) - StateLeft_V(iRho), Cell_VI(iRho,:), 0.0))
+
+         ! Pressure
+         Ratio = max(Ratio, ratio_scalar( &
+              StateRight_V(iP) - StateLeft_V(iP), Cell_VI(iP,:), 0.0))
+
+         ! Velocity vector
+         u_DI(:,1) = Cell_VI(iUx:iUz,1)/Cell_VI(iRho,1)
+         u_DI(:,2) = Cell_VI(iUx:iUz,2)/Cell_VI(iRho,2)
+         u_DI(:,3) = Cell_VI(iUx:iUz,3)/Cell_VI(iRho,3)
+         u_DI(:,4) = Cell_VI(iUx:iUz,4)/Cell_VI(iRho,4)
+         Sound = sqrt(max(0.0, Cell_VI(iP,2)/Cell_VI(iRho,2)))
+         Ratio = max(Ratio, ratio_vector( &
+              StateRight_V(iUx:iUz) - StateLeft_V(iUx:iUz), u_DI, Sound))
+      end do
+
+      if(UseB .and. iFluidMin == 1)then
+         ! Magnetic field vector
+         Sound = sqrt(max(0.0, Cell_VI(p_,2)))
+         if(UseB0) Sound = Sound + sqrt(B0x**2 + B0y**2 + B0z**2)
+         Ratio = max(Ratio, ratio_vector( &
+              StateRight_V(Bx_:Bz_) - StateLeft_V(Bx_:Bz_), &
+              Cell_VI(Bx_:Bz_,:), Sound))
+      end if
+
+      jump_ratio = Ratio
+
+    end function jump_ratio
+    !==========================================================================
+    real function ratio_scalar(Jump, Cell_I, Scale)
+
+      real, intent(in):: Jump, Cell_I(4), Scale
+
+      real, parameter:: cTol = 1e-6
+      real:: Diff
+      !------------------------------------------------------------------------
+      Diff = sum(abs(Cell_I(2:4) - Cell_I(1:3))) &
+           + cTol*(abs(Cell_I(2)) + abs(Cell_I(3)) + Scale)
+      ratio_scalar = max(abs(Jump), cThirdCorrect* &
+           abs(Cell_I(4) - Cell_I(1) - 3*(Cell_I(3) - Cell_I(2))))/Diff
+
+    end function ratio_scalar
+    !==========================================================================
+    real function ratio_vector(Jump_D, Cell_DI, Scale)
+
+      real, intent(in):: Jump_D(3), Cell_DI(3,4), Scale
+
+      real, parameter:: cTol = 1e-6
+      real:: Diff
+      !------------------------------------------------------------------------
+      Diff = norm2(Cell_DI(:,2) - Cell_DI(:,1)) &
+           + norm2(Cell_DI(:,3) - Cell_DI(:,2)) &
+           + norm2(Cell_DI(:,4) - Cell_DI(:,3)) &
+           + cTol*(norm2(Cell_DI(:,2)) + norm2(Cell_DI(:,3)) + Scale)
+      ratio_vector = max(norm2(Jump_D), cThirdCorrect*norm2( &
+           Cell_DI(:,4) - Cell_DI(:,1) - 3*(Cell_DI(:,3) - Cell_DI(:,2)))) &
+           /Diff
+
+    end function ratio_vector
+    !==========================================================================
+    real function correct_coef(Ratio)
+
+      ! Fraction of the high order flux correction for a given jump ratio
+
+      real, intent(in):: Ratio
+      !------------------------------------------------------------------------
+      correct_coef = max(0.0, min(1.0, &
+           (JumpCorrectMax - Ratio)/(JumpCorrectMax - JumpCorrectMin)))
+
+    end function correct_coef
     !==========================================================================
     subroutine add_artificial_viscosity(Flux_V)
 
@@ -3557,7 +3745,8 @@ contains
                   State_VGB(iRho,iFace,jFace,kFace-2:kFace+1,iBlockFace)
           endif
        endif
-       Unormal_I(iFluid) = correct_face_value(Unormal, Ucell_I)
+       Unormal_I(iFluid) = Unormal + CorrectCoef* &
+            (correct_face_value(Unormal, Ucell_I) - Unormal)
     enddo
   end subroutine correct_u_normal
   !============================================================================
