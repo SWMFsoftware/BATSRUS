@@ -1225,22 +1225,18 @@ contains
   !============================================================================
   subroutine user_update_states_cyl(iBlock)
 
-    use ModUpdateState, ONLY: update_state_normal, DtFactorStage
-    use ModAdvance, ONLY: StateOld_VGB, State_VGB, &
-         Flux_VXI, Flux_VYI, Flux_VZI, Source_VC, DtMax_CB
-    use ModEnergy, ONLY: energy_to_pressure, pressure_to_energy
+    use ModUpdateState, ONLY: update_state_normal
+    use ModAdvance, ONLY: State_VGB, Flux_VXI, Flux_VZI, Source_VC
     use BATL_lib, ONLY: CellVolume_GB, CoordMin_DB, CellSize_DB, &
          IsLogRadius
-    use ModMultiFluid, ONLY: DoConserveNeutrals
 
     integer,intent(in):: iBlock
-    integer:: i, j, k, iVar, iVarFlux, iFluid
-    real:: RhoInv, r2Inv
+    integer:: i, j, k, iVar
+    real:: RhoInv, r2Inv, DivBExtra
     real:: Xy_D(2)
-    real:: DtLocal, InvVolume
+    real:: InvVolume
     real:: rCell_I(nI), rFace_I(nI+1), FactorL, FactorR
-    real:: UpdateFlux
-    logical:: DoTest, DoTestCell
+    logical:: DoTest
 
     character(len=*), parameter:: NameSub = 'user_update_states_cyl'
     !--------------------------------------------------------------------------
@@ -1254,6 +1250,18 @@ contains
     if(DoTest)write(*,*)NameSub, &
          ': Source_VC(iVar) before geometric correction: ', &
          Source_VC(iVarTest,iTest,jTest,kTest)
+
+    ! Precalculate radial distances of cell centers and faces.
+    do i = 1, nI
+       rCell_I(i) = CoordMin_DB(1,iBlock) + (i-0.5)*CellSize_DB(1,iBlock)
+    end do
+    do i = 1, nI+1
+       rFace_I(i) = CoordMin_DB(1,iBlock) + (i-1)*CellSize_DB(1,iBlock)
+    end do
+    if(IsLogRadius)then
+       rCell_I = exp(rCell_I)
+       rFace_I = exp(rFace_I)
+    end if
 
     ! Account for geometric differences between spherical (ion)
     ! grid and cylindrical (neutrals) grid.
@@ -1304,6 +1312,36 @@ contains
             * State_VGB(RhoUz_,i,j,k,iBlock)) &
             * RhoInv * r2Inv
 
+       ! The 8-wave source terms are calculated with div B on the
+       ! cylindrical grid. The spherical div B has an extra Br/r term:
+       ! Source[m] = -B*Br/r, Source[B] = -u*Br/r, Source[e] = -u.B*Br/r
+       ! Without this the radial field, which is proportional to 1/r^2,
+       ! is not divergence free and the pressure becomes negative.
+       DivBExtra = sum(Xy_D*State_VGB(Bx_:By_,i,j,k,iBlock))*r2Inv
+       Source_VC(RhoUx_:RhoUz_,i,j,k) = Source_VC(RhoUx_:RhoUz_,i,j,k) &
+            - State_VGB(Bx_:Bz_,i,j,k,iBlock)*DivBExtra
+       Source_VC(Bx_:Bz_,i,j,k) = Source_VC(Bx_:Bz_,i,j,k) &
+            - State_VGB(RhoUx_:RhoUz_,i,j,k,iBlock)*RhoInv*DivBExtra
+       Source_VC(Energy_,i,j,k) = Source_VC(Energy_,i,j,k) &
+            - sum(State_VGB(Bx_:Bz_,i,j,k,iBlock) &
+            *State_VGB(RhoUx_:RhoUz_,i,j,k,iBlock))*RhoInv*DivBExtra
+
+       ! The radial fluxes are weighted with the spherical face areas
+       ! instead of the cylindrical ones and there is no flux in the
+       ! Z direction (it is accounted for by the source terms above).
+       ! The corrections are added as source terms, so the normal update
+       ! applies them to the pressure or the energy as needed.
+       InvVolume = 1/CellVolume_GB(i,j,k,iBlock)
+       FactorL = rFace_I(i)/rCell_I(i) - 1
+       FactorR = rFace_I(i+1)/rCell_I(i) - 1
+       do iVar = Rho_, Energy_
+          ! Only the ion fluid is corrected
+          if(iVar > P_ .and. iVar < Energy_) CYCLE
+          Source_VC(iVar,i,j,k) = Source_VC(iVar,i,j,k) + InvVolume* &
+               ( FactorL*Flux_VXI(iVar,i,j,k,1) &
+               - FactorR*Flux_VXI(iVar,i+1,j,k,1) &
+               - Flux_VZI(iVar,i,j,k,1) + Flux_VZI(iVar,i,j,k+1,1))
+       end do
     end do; end do; end do ! i,j,k
 
     if(DoTest)write(*,*)NameSub,': Source_VC(iVar) after flux correction: ',&
@@ -1319,56 +1357,7 @@ contains
             State_VGB(iVarTest,iTest,jTest,kTest,iBlockTest)
     end if
 
-    ! Precalculate radial distances of cell centers and faces.
-    do i = 1, nI
-       rCell_I(i) = CoordMin_DB(1,iBlock) + (i-0.5)*CellSize_DB(1,iBlock)
-    end do
-    do i = 1, nI+1
-       rFace_I(i) = CoordMin_DB(1,iBlock) + (i-1)*CellSize_DB(1,iBlock)
-    end do
-    if(IsLogRadius)then
-       rCell_I = exp(rCell_I)
-       rFace_I = exp(rFace_I)
-    end if
-
-    ! Account for geometric differences between spherical (ion)
-    ! grid and cylindrical (neutrals) grid.
-    do k = 1,nK; do j = 1,nJ; do i = 1,nI
-       DtLocal = DtFactorStage*DtMax_CB(i,j,k,iBlock)
-       InvVolume = 1/CellVolume_GB(i,j,k,iBlock)
-
-       ! Ratios of face area to cell volumes at r1, r2 of cell
-       FactorL = rFace_I(i)/rCell_I(i)
-       FactorR = rFace_I(i+1)/rCell_I(i)
-
-       ! Correct fluxes for ion population.
-       do iVar = Rho_, P_
-          ! Change from pressure var to energy var, if necessary.
-          iVarFlux = iVar
-
-          ! Remove flux added by update_state_normal
-          State_VGB(iVar,i,j,k,iBlock) = &
-               State_VGB(iVar,i,j,k,iBlock) - &
-               DtLocal * InvVolume * &
-               ( Flux_VXI(iVarFlux,i,j,k,1) - Flux_VXI(iVarFlux,i+1,j,k,1) &
-               + Flux_VYI(iVarFlux,i,j,k,1) - Flux_VYI(iVarFlux,i,j+1,k,1) &
-               + Flux_VZI(iVarFlux,i,j,k,1) - Flux_VZI(iVarFlux,i,j,k+1,1))
-
-          ! Z flux is accounted for by the source terms above.
-          ! The X flux is modified to compensate for the latitude width
-          ! The Y flux actually stays the same.
-          UpdateFlux = DtLocal * InvVolume * &
-               ( FactorL*Flux_VXI(iVarFlux,i,j,k,1) &
-               - FactorR*Flux_VXI(iVarFlux,i+1,j,k,1) &
-               + Flux_VYI(iVarFlux,i,j,k,1) - Flux_VYI(iVarFlux,i,j+1,k,1) )
-
-          ! Add updated flux back to state.
-          State_VGB(iVar,i,j,k,iBlock) = State_VGB(iVar,i,j,k,iBlock) + &
-               UpdateFlux
-       end do
-    end do; end do; end do
-
-    if(DoTest)write(*,*)NameSub,': State_VGB(iVar) after face correction', &
+    if(DoTest)write(*,*)NameSub,': State_VGB(iVar) final value: ', &
          State_VGB(iVarTest,iTest,jTest,kTest,iBlockTest)
 
     call test_stop(NameSub, DoTest)
@@ -1377,10 +1366,19 @@ contains
   !============================================================================
   subroutine user_init_session
 
+    use ModMain, ONLY: UseDivbSource
+    use ModGeometry, ONLY: TypeGeometry
+
     logical :: DoTest
     character(len=*), parameter:: NameSub = 'user_init_session'
     !--------------------------------------------------------------------------
     call test_start(NameSub, DoTest)
+
+    ! The div B on the cylindrical grid is corrected to the spherical
+    ! one in the 8-wave source terms only, see user_update_states_cyl
+    if(.not.UseDivbSource .and. (TypeGeometry == "cylindrical_lnr" .or. &
+         TypeGeometry == "cylindrical")) call stop_mpi(NameSub// &
+         ': the cylindrical grid requires the 8-wave scheme')
 
     VliswRho = VliswRhoDim*Io2No_V(UnitRho_)
     VliswP   = 2.*VliswTDim*Io2No_V(UnitTemperature_)*VliswRho
