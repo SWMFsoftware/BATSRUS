@@ -25,12 +25,17 @@ module ModUpdateState
   public:: check_nan            ! Check State_VGB for NaNs
 
   ! Time step of the current stage relative to the stable time step DtMax_CB:
-  ! the fluxes and sources are multiplied with DtFactorStage*DtMax_CB in the
-  ! state at the end of the stage. Set by update_state_normal for the
-  ! half step and the Runge-Kutta schemes, so user_update_states can
-  ! modify the contribution of the fluxes after calling update_state_normal.
+  ! the weight of the right hand side (fluxes and sources) in the state at
+  ! the end of the stage is DtFactorStage*DtMax_CB. Set by update_state
+  ! based on the time integration scheme and the stage. It is the same for
+  ! all blocks. Can be used by user_update_states.
   real, public:: DtFactorStage = 1.0
-  !$omp threadprivate( DtFactorStage )
+
+  ! Stages 2 and 3 of the 2nd and 3rd order Runge-Kutta schemes are
+  ! State = CoefOldStage*StateOld + CoefNewStage*(State + Dt*Rhs),
+  ! so DtFactorStage = CoefNewStage*Cfl. For all other cases CoefOldStage=0,
+  ! CoefNewStage=1. Set by update_state together with DtFactorStage.
+  real:: CoefOldStage = 0.0, CoefNewStage = 1.0
 
   ! Local variables
 
@@ -40,9 +45,9 @@ module ModUpdateState
   ! The fraction of non-adiabatic heating put into Pe, Ppar and minor ions
   real:: PeShockHeatingFraction = 0.0, PparShockHeatingFraction = 0.0
   real:: PiShockHeatingFraction_I(2:nIonFluid+1) = 0.0
-  logical:: UseElectronShockHeating = .false.
-  logical:: UseAnisoShockHeating = .false.
-  logical:: UseIonShockHeating = .false.
+  logical, public:: UseElectronShockHeating = .false.
+  logical, public:: UseAnisoShockHeating = .false.
+  logical, public:: UseIonShockHeating = .false.
 
 contains
   !============================================================================
@@ -108,7 +113,8 @@ contains
   !============================================================================
   subroutine update_state(iBlock)
 
-    use ModMain, ONLY: nStep, iStage, Cfl, UseUserUpdateStates, UseBufferGrid
+    use ModMain, ONLY: nStep, iStage, nStage, Cfl, UseHalfStep, UseFlic, &
+         UseUserUpdateStates, UseBufferGrid
     use ModVarIndexes, ONLY: &
          nVar, Rho_, RhoUx_, RhoUz_, Ehot_, BperU_, &
          NameVar_V, nFluid, WDiff_, p_, Ppar_
@@ -125,6 +131,9 @@ contains
 
     integer, intent(in) :: iBlock
     integer :: iVar, iVarLast
+
+    ! Local variables to calculate the stage factors
+    real:: DtFactor, CoefOld
     integer, parameter:: iGang=1
     real :: Rho
 
@@ -194,6 +203,80 @@ contains
     ! Note must copy state to old state only if iStage is 1.
     if(iStage == 1) &
          StateOld_VGB(:,:,:,:,iBlock) = State_VGB(:,:,:,:,iBlock)
+
+    ! Set the time step factor DtFactor relative to the stable time step
+    ! and the weight CoefOld of the old state for the current stage.
+    ! CoefOld = 0 means that there is no interpolation with the old state.
+    CoefOld = 0.0
+    if(UseFlic)then
+       ! Flic scheme with 3 stages using the factors of the first 3 stages
+       ! of the classical Runge-Kutta scheme. If the half step scheme
+       ! is switched off, the interpolation of the 3rd order Runge-Kutta
+       ! scheme is also applied. This is how the code worked before,
+       ! it was not verified.
+       select case(iStage)
+       case(1, 2)
+          DtFactor = Cfl/2
+       case(3)
+          DtFactor = Cfl
+       case default
+          call stop_mpi(NameSub//': Flic scheme requires nStage=3')
+       end select
+       if(.not.UseHalfStep)then
+          if(iStage == 2) CoefOld = 0.75
+          if(iStage == 3) CoefOld = 1.0/3.0
+       end if
+    else
+       select case(nStage)
+       case(1)
+          ! Un+1 = Un + Dt*R(Un)
+          DtFactor = Cfl
+       case(2)
+          if(UseHalfStep)then
+             ! Half step followed by full step
+             ! U1   = Un + Dt/2*R(Un)
+             ! Un+1 = Un + Dt*R(U1)
+             DtFactor = (Cfl*iStage)/2
+          else
+             ! 2nd order Runge-Kutta scheme
+             ! U1   = Un + Dt*R(Un)
+             ! Un+1 = 1/2*Un + 1/2*(U1 + Dt*R(U1))
+             DtFactor = Cfl
+             if(iStage == 2) CoefOld = 0.5
+          end if
+       case(3)
+          ! 3rd order Runge-Kutta scheme
+          ! U1   = Un + Dt*R(Un)
+          ! U2   = 3/4*Un + 1/4*(U1 + Dt*R(U1))
+          ! Un+1 = 1/3*Un + 2/3*(U2 + Dt*R(U2))
+          DtFactor = Cfl
+          if(iStage == 2) CoefOld = 0.75
+          if(iStage == 3) CoefOld = 1.0/3.0
+       case(4)
+          ! Classical 4th order Runge-Kutta scheme
+          ! U1   = Un + Dt/2*R(Un)
+          ! U2   = Un + Dt/2*R(U1)
+          ! U3   = Un + Dt  *R(U2)
+          ! Un+1 = Un + Dt/6*R(U3) + (previous stages stored in Rk4_VCB)
+          select case(iStage)
+          case(1, 2)
+             DtFactor = Cfl/2
+          case(3)
+             DtFactor = Cfl
+          case(4)
+             DtFactor = Cfl/6
+          end select
+       case default
+          call stop_mpi(NameSub//': invalid value for nStage')
+       end select
+    end if
+
+    ! Set the module variables with single assignments, so all threads
+    ! always see the same final values (OpenMP).
+    ! The right hand side is multiplied with the weight of the updated state.
+    CoefOldStage  = CoefOld
+    CoefNewStage  = 1 - CoefOld
+    DtFactorStage = (1 - CoefOld)*DtFactor
 
     ! The first call may set UseUserUpdateStates to false
     if(UseUserUpdateStates)       call user_update_states(iBlock)
@@ -265,7 +348,7 @@ contains
     integer, parameter:: iGang=1
 
     ! These variables have to be double precision for accurate Boris scheme
-    real:: DtLocal, DtFactor, SourceIonEnergy_I(nIonFluid)
+    real:: DtLocal, SourceIonEnergy_I(nIonFluid)
     real:: Coeff1, b_D(3), FullB2, FullB
     real:: Ne
 
@@ -290,27 +373,6 @@ contains
             NameSub, ' after add_resistive_source          =', &
             State_VGB(iVarTest,iTest,jTest,kTest,iBlock)
     end if
-
-    ! Calculate partial step size compared to largest stable time step
-    if(nStage==4.or.UseFlic)then
-       ! Classical 4th order Runge-Kutta scheme
-       select case(iStage)
-       case(1)
-          DtFactor = Cfl/2
-       case(2)
-          DtFactor = Cfl/2
-       case(3)
-          DtFactor = Cfl
-       case(4)
-          DtFactor = Cfl/6
-       end select
-    elseif(UseHalfStep)then
-       DtFactor = (Cfl*iStage)/nStage
-    else
-       DtFactor = Cfl
-    end if
-    ! This is modified for stages 2 and 3 of the Runge-Kutta schemes below
-    DtFactorStage = DtFactor
 
     if(UseIonEntropy)then
        ! Convert pressure source term(s) to entropy source term(s)
@@ -380,7 +442,7 @@ contains
     end if
 
     do k = 1, nK; do j = 1, nJ; do i = 1, nI; do iVar = 1, nVar+nFluid
-       DtLocal = DtFactor*DtMax_CB(i,j,k,iBlock)
+       DtLocal = DtFactorStage*DtMax_CB(i,j,k,iBlock)
        Source_VC(iVar,i,j,k) = &
             DtLocal* (Source_VC(iVar,i,j,k) + &
             ( Flux_VXI(iVar,i,j,k,iGang)  - Flux_VXI(iVar,i+1,j,k,iGang)  &
@@ -445,7 +507,7 @@ contains
                 ! the point implicit update is more stable than putting
                 ! the source terms in ModCalcSource.
                 do k = 1, nK; do j = 1, nJ; do i = 1, nI
-                   DtLocal = DtFactor*DtMax_CB(i,j,k,iBlock)
+                   DtLocal = DtFactorStage*DtMax_CB(i,j,k,iBlock)
 
                    SourceIonEnergy_I = ChargePerMass_I* (         &
                         State_VGB(Ex_,i,j,k,iBlock)               &
@@ -528,7 +590,7 @@ contains
       ! True if the cell is non-conservative
       logical:: IsNonConservative
 
-      real:: Coeff1, Coeff2, b_D(3), u_D(3), FullB2, FullB, Rho
+      real:: Coeff1, b_D(3), u_D(3), FullB2, FullB, Rho
       real:: Eth, Sperp, Sie, Spp, Ee, Epar
       real:: FactorE, FactorPar, FactorPerp
       real:: WeightSi, WeightSe, WeightSpar, WeightSperp, Wi, We, Wpar, Wperp
@@ -748,15 +810,20 @@ contains
          end if
       else
          ! Update state variables starting from previous stage (RK schemes)
+         ! Stages 2 and 3 also interpolate with the old state. The source
+         ! is already multiplied with CoefNewStage.
          if(nVarUpdate == nVar)then
             do k = 1, nK; do j = 1, nJ; do i = 1, nI
                State_VGB(:,i,j,k,iBlock) = &
-                    State_VGB(:,i,j,k,iBlock) + Source_VC(1:nVar,i,j,k)
+                    CoefOldStage*StateOld_VGB(:,i,j,k,iBlock) &
+                    + CoefNewStage*State_VGB(:,i,j,k,iBlock) &
+                    + Source_VC(1:nVar,i,j,k)
             end do; end do; end do
          else
             do k = 1, nK; do j = 1, nJ; do i = 1, nI
                State_VGB(iVarUpdate_I,i,j,k,iBlock) = &
-                    State_VGB(iVarUpdate_I,i,j,k,iBlock) &
+                    CoefOldStage*StateOld_VGB(iVarUpdate_I,i,j,k,iBlock) &
+                    + CoefNewStage*State_VGB(iVarUpdate_I,i,j,k,iBlock) &
                     + Source_VC(iVarUpdate_I,i,j,k)
             end do; end do; end do
          end if
@@ -796,39 +863,7 @@ contains
                     + cThird*Rk4_VCB(:,i,j,k,iBlock)
             end do; end do; end do
          end select
-      elseif(.not.UseHalfStep .and. iStage > 1)then
-         ! Interpolation step for 2nd and 3rd order Runge-Kutta schemes
-
-         ! Runge-Kutta scheme coefficients
-         if(nStage==2)then
-            Coeff1 = 0.5
-         elseif(nStage==3)then
-            if(iStage==2)then
-               Coeff1 = 0.75
-            elseif(iStage==3)then
-               Coeff1 = cThird
-            end if
-         end if
-         Coeff2 = 1 - Coeff1
-
-         ! The update with the full time step is multiplied with Coeff2
-         DtFactorStage = Coeff2*DtFactor
-
-         ! Interpolate state variables
-         if(nVarUpdate == nVar)then
-            do k = 1, nK; do j = 1, nJ; do i = 1, nI
-               State_VGB(:,i,j,k,iBlock) = &
-                    Coeff1*StateOld_VGB(:,i,j,k,iBlock) + &
-                    Coeff2*State_VGB(:,i,j,k,iBlock)
-            end do; end do; end do
-         else
-            do k = 1, nK; do j = 1, nJ; do i = 1, nI
-               State_VGB(iVarUpdate_I,i,j,k,iBlock) = &
-                    Coeff1*StateOld_VGB(iVarUpdate_I,i,j,k,iBlock) + &
-                    Coeff2*State_VGB(iVarUpdate_I,i,j,k,iBlock)
-            end do; end do; end do
-         end if
-      endif
+      end if
 
       if(nVarUpdate /= nVar .and. DoUpdate_V(Rho_))then
          ! Convert back to momentum with preserved velocity
