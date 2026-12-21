@@ -2759,6 +2759,8 @@ contains
     use ModMain, ONLY: MaxBlock, iMinFace, iMaxFace, jMinFace, jMaxFace, &
          kMinFace, kMaxFace, nIFace, nJFace, nKFace, nOrder, nBlock, &
          UseHighResChange
+    use ModMain, ONLY: UseBody, UseBody2, UseSolidState, UseExtraBoundary, &
+         TypeFaceBc_I, xMinBc_, zMaxBc_
     use ModB0
     use ModPhysics, ONLY: Gamma_I
     use ModAdvance, ONLY: LowOrderCrit_XB, LowOrderCrit_YB, LowOrderCrit_ZB, &
@@ -2784,14 +2786,24 @@ contains
     !--------------------------------------------------------------------------
     call test_start(NameSub, DoTest)
 
+    ! The adaptive low order criteria use the normal velocity of the cells
+    if(UseAdaptiveLowOrder) call calc_cell_norm_velocity
+
     if(nOrder<2) then
        IsLowOrderOnly_B = .true.
     else
        IsLowOrderOnly_B = .false.
-       ! Faces near the body are low order in the blocks that contain
-       ! body cells
+       ! The low order criteria are used in the low order regions and
+       ! for the adaptive low order scheme. The schemes above 2nd order
+       ! also use them next to masked cells: bodies, solid or user defined
+       ! boundaries and outer boundaries with face boundary conditions.
+       ! (The 2nd order scheme handles masked cells in limiter_body.)
+       ! These are all input parameters, so UseLowOrder is the same
+       ! on all processors.
        UseLowOrder = UseLowOrderRegion .or. UseAdaptiveLowOrder .or. &
-            any(IsBody_B(1:nBlock) .and. .not.Unused_B(1:nBlock))
+            nOrder > 2 .and. (UseBody .or. UseBody2 .or. UseSolidState &
+            .or. UseExtraBoundary &
+            .or. any(TypeFaceBc_I(xMinBc_:zMaxBc_) /= 'none'))
        if(UseLowOrder) then
           do iBlock = 1, nBlock
              if (Unused_B(iBlock)) CYCLE
