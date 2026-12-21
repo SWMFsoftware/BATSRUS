@@ -2766,12 +2766,14 @@ contains
   subroutine set_low_order_face
 
     use ModMain, ONLY: MaxBlock, iMinFace, iMaxFace, jMinFace, jMaxFace, &
-         kMinFace, kMaxFace, nIFace, nJFace, nKFace, nOrder, nBlock
+         kMinFace, kMaxFace, nIFace, nJFace, nKFace, nOrder, nBlock, &
+         UseHighResChange
     use ModB0
     use ModPhysics, ONLY: Gamma_I
     use ModAdvance, ONLY: LowOrderCrit_XB, LowOrderCrit_YB, LowOrderCrit_ZB, &
          State_VGB
     use BATL_lib, ONLY: block_inside_regions, Unused_B, Used_GB
+    use BATL_high_order, ONLY: LowOrder_CB
 
     ! Set which faces should use low (up to second) order scheme
     ! Set logicals for the current block
@@ -2871,6 +2873,28 @@ contains
              end if
 
              if(UseLowOrderOnly) IsLowOrderOnly_B(iBlock) = .true.
+
+             if(UseHighResChange)then
+                ! Cell based criterion so that the ghost cells at resolution
+                ! changes are low order where the face values are
+                if(.not.allocated(LowOrder_CB))then
+                   allocate(LowOrder_CB(nI,nJ,nK,MaxBlock))
+                   LowOrder_CB = 0
+                end if
+                do k = 1, nK; do j = 1, nJ; do i = 1, nI
+                   LowOrder_CB(i,j,k,iBlock) = max( &
+                        LowOrderCrit_XB(i,j,k,iBlock), &
+                        LowOrderCrit_XB(i+1,j,k,iBlock))
+                   if(nJ > 1) LowOrder_CB(i,j,k,iBlock) = max( &
+                        LowOrder_CB(i,j,k,iBlock), &
+                        LowOrderCrit_YB(i,j,k,iBlock), &
+                        LowOrderCrit_YB(i,j+1,k,iBlock))
+                   if(nK > 1) LowOrder_CB(i,j,k,iBlock) = max( &
+                        LowOrder_CB(i,j,k,iBlock), &
+                        LowOrderCrit_ZB(i,j,k,iBlock), &
+                        LowOrderCrit_ZB(i,j,k+1,iBlock))
+                end do; end do; end do
+             end if
 
           enddo ! iBlock
        endif ! UseLowOrder
