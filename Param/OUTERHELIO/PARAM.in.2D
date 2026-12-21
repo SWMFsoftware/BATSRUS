@@ -46,10 +46,6 @@ T			UseBody
 1.09E5			BodyTDim [K] temperature for inner boundary
 0.18			BodyNDim
 6519.0			BodyTDim
-7.0E-5			BodyNDim
-6519.0			BodyTDim
-7.8E-3			BodyNDim
-1.609e3			BodyTDim
 0.18			BodyNDim
 6519.0			BodyTDim
 
@@ -124,8 +120,8 @@ z=0 HD idl		StringPlot
 T			UseOhNeutralBc
 0.05			RhoNeuFactor
 1.0			uNeuFactor
-1.0E-3			RhoNe2Factor
-0.9			uNe2Factor
+1.0E-3			RhoNeuFactor
+0.9			uNeuFactor
 
 #OHNEUTRALS
 0.06			RhoNeutralsISW [amu/cc]
@@ -184,19 +180,16 @@ T			UseNe2Source
 
 #RUN ##########################################################################
 
+Second session: time accurate run without time warp. This is what
+production runs (for example MSWIM2D) should use.
+
 #TIMEACCURATE
 T			IsTimeAccurate
 
-#TIMEWARP
-T			UseTimeWarp
-1200.0			uWarpDim
-
-#WARPSCHEME
-1e-8			Tolerance
-20			MaxIteration
-5			DnJacobian
-1e-6			EpsRel
-1e-8			EpsAbs
+The fixed 1200 s time step resolves the hourly solar wind input with
+3 steps. It is well below the stability limit: with CflExpl=0.8 the time
+step would be about 7200 s without the time warp, and about 3900 s and
+2900 s with the time warp for uWarpDim = 1600 and 1200 km/s, respectively.
 
 #FIXEDTIMESTEP
 T			UseDtFixed
@@ -216,6 +209,37 @@ z=0 HD idl_ascii		StringPlot
 
 #STOP
 -1			MaxIteration
-1 day			tSimulationMax
+12 hour			tSimulationMax
 
 30 day			tSimulationMax (to use all the input data)
+
+#RUN ##########################################################################
+
+Third session: time accurate run with time warp to exercise it in the
+nightly test. With time warp the solution at radial distance r belongs
+to the time t + r/uWarp. Switching on the time warp after a time accurate
+session reinterprets the solution obtained at time t as the warped
+solution, so this session is NOT a physically meaningful continuation of
+the second session. Use either the second session only (no time warp),
+or switch on the time warp right after the steady state session.
+
+The warp speed has to exceed the fastest outgoing radial wave speed
+u_r + c_fast, which is about 720 km/s near the inner boundary here.
+The fastest wave speed in the warped time is
+(u_r + c_fast)*uWarp/(uWarp - u_r - c_fast), so reducing uWarpDim
+increases the warp, but it also reduces the stable time step.
+
+#TIMEWARP
+T			UseTimeWarp
+1600.0			uWarpDim
+
+#WARPSCHEME
+1e-8			Tolerance
+20			MaxIteration
+5			DnJacobian
+1e-6			EpsRel
+1e-8			EpsAbs
+
+#STOP
+-1			MaxIteration
+1 day			tSimulationMax
