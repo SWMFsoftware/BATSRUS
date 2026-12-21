@@ -49,12 +49,11 @@ module ModFaceValue
   logical, public :: DoLimitMomentum      = .false.
   integer, public :: nGUsed               = nG
   !$acc declare create(UseAccurateResChange, DoLimitMomentum)
-  !$acc declare create(UseTvdResChange)
 
   real,             public :: LimiterBeta = 1.0
   character(len=6), public :: TypeLimiter = 'minmod'
   character(len=6), public :: TypeLimiter5= 'mp'
-  !$acc declare create(LimiterBeta, TypeLimiter)
+  !$acc declare create(LimiterBeta)
 
   logical, public :: UseAccurateExtremum = .true.
   integer:: nLowOrder = 2
@@ -77,12 +76,11 @@ module ModFaceValue
   ! Scheme has no effect if BetaLimierReschange is larger than LimiterBeta
   real    :: BetaLimiterResChange  = 2.0
   integer :: nFaceLimiterResChange = 2
-  !$acc declare create(BetaLimiterResChange, nFaceLimiterResChange)
+  !$acc declare create(BetaLimiterResChange)
 
   ! Parameters for limiting the logarithm of variables
   logical :: UseLogRhoLimiter = .false.
   logical :: UseLogPLimiter   = .false.
-  !$acc declare create(UseLogRhoLimiter, UseLogPLimiter)
 
   ! Logicals for limiting the logarithm of variables
   logical, public :: UseLogLimiter, UseLogLimiter_V(nVar)
@@ -90,19 +88,15 @@ module ModFaceValue
 
   ! Logicals for limiting the total pressure
   logical :: UsePtotalLimiter
-  !$acc declare create(UsePtotalLimiter)
 
   ! Parameters for limiting the total pressure (p + p_e + p_wave)
   logical :: UsePtotalLtd     = .false.
-  !$acc declare create(UsePtotalLtd)
 
   ! Parameters for limiting the variable divided by density
   logical :: UseRhoRatioLimiter = .false.
-  !$acc declare  create(UseRhoRatioLimiter)
   integer :: nVarLimitRatio
   integer, allocatable, save:: iVarLimitRatio_I(:)
   !$omp threadprivate( iVarLimitRatio_I )
-  !$acc declare create(iVarLimitRatio_I)
 
   ! Maximum length of the stencil in 1D
   integer, parameter:: MaxIJK = max(nI,nJ,nK)
@@ -114,13 +108,9 @@ module ModFaceValue
   real, parameter:: cThird = 1./3., cTwoThird = 2./3., cSixth=1./6.
   real, parameter:: c7over12 = 7.0/12.0, c1over12 = 1.0/12.0
 
-  ! Variables for "body" blocks with masked cells
-  logical:: UseTrueCell
+  ! Variable for "body" blocks with masked cells
   logical:: IsTrueCell_I(1-nG:MaxIJK+nG)
-  !$omp threadprivate( UseTrueCell, IsTrueCell_I )
-
-  ! FIXME: The following variables should be private!!!
-  !$acc declare create(UseTrueCell, IsTrueCell_I)
+  !$omp threadprivate( IsTrueCell_I )
 
   ! Low order switch for 1D stencil
   logical:: UseLowOrder_I(1:MaxIJK+1)
@@ -131,7 +121,6 @@ module ModFaceValue
 
   real, allocatable:: FaceL_I(:), FaceR_I(:)
   !$omp threadprivate( Cell_I, Cell2_I, FaceL_I, FaceR_I)
-  !$acc declare create(Cell_I, Cell2_I, FaceL_I, FaceR_I)
 
   real:: LowOrderCrit_I(1:MaxIJK+1)
   !$omp threadprivate( LowOrderCrit_I )
@@ -176,7 +165,7 @@ contains
 
        ! Make sure only one of UseAccurateResChange and UseTvdResChange is true
        if(UseAccurateResChange) UseTvdResChange=.false.
-       !$acc update  device(BetaLimiterResChange, nFaceLimiterResChange)
+       !$acc update device(BetaLimiterResChange)
     case('#RESCHANGE')
        call read_var('UseAccurateResChange', UseAccurateResChange)
        if(UseAccurateResChange) UseTvdResChange=.false.
@@ -205,7 +194,6 @@ contains
           if(iVar > nVar) call stop_mpi(NameSub// &
                ' could not find NameVarLimitRatio='//NameVar_I(i))
        end do
-       !$acc update device(iVarLimitRatio_I)
     case("#LIMITPTOTAL")
        call read_var('DoLimitPtotal', UsePtotalLtd)
 
@@ -986,6 +974,9 @@ contains
     integer:: nStencil
 
     integer:: iVarSmoothLast, iVarSmooth
+
+    ! True if block iBlock contains masked "body" cells
+    logical:: UseTrueCell
 
     logical:: DoTest
     character(len=*), parameter:: NameSub = 'calc_face_value'
@@ -2797,8 +2788,10 @@ contains
        IsLowOrderOnly_B = .true.
     else
        IsLowOrderOnly_B = .false.
-       UseLowOrder = &
-            UseTrueCell .or. UseLowOrderRegion .or. UseAdaptiveLowOrder
+       ! Faces near the body are low order in the blocks that contain
+       ! body cells
+       UseLowOrder = UseLowOrderRegion .or. UseAdaptiveLowOrder .or. &
+            any(IsBody_B(1:nBlock) .and. .not.Unused_B(1:nBlock))
        if(UseLowOrder) then
           do iBlock = 1, nBlock
              if (Unused_B(iBlock)) CYCLE
@@ -2850,9 +2843,12 @@ contains
                         all(LowOrderCrit_ZB(:,:,:,iBlock) >= cLowOrder-cSmall)
                 end if
 
-             else if(nOrder > 2 .and. UseTrueCell)then
+             end if
+
+             if(nOrder > 2 .and. IsBody_B(iBlock))then
                 ! 1. When high-order scheme is used, change to low order for
-                !    cells near the boundary.
+                !    cells near the boundary. This is done in addition to
+                !    the low order regions and the physics based criteria.
                 ! 2. 5th order scheme needs 3 cells on both sides of the face
                 do k=1, nK; do j=1, nJ; do i = 1, nI+1
                    if(.not.all(Used_GB(i-3:i+2,j,k,iBlock))) &
@@ -2860,7 +2856,7 @@ contains
                 end do; end do; end do
                 if(nDim > 1)then
                    do k=1, nK; do j=1, nJ+1; do i = 1, nI
-                      if(.not.all(Used_GB(i,j-3:j+2,j,iBlock))) &
+                      if(.not.all(Used_GB(i,j-3:j+2,k,iBlock))) &
                            LowOrderCrit_YB(i,j,k,iBlock) = cLowOrder
                    end do; end do; end do
                 end if

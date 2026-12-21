@@ -24,6 +24,14 @@ module ModUpdateState
   public:: fix_anisotropy       ! fix pressure anisotropy after update
   public:: check_nan            ! Check State_VGB for NaNs
 
+  ! Time step of the current stage relative to the stable time step DtMax_CB:
+  ! the fluxes and sources are multiplied with DtFactorStage*DtMax_CB in the
+  ! state at the end of the stage. Set by update_state_normal for the
+  ! half step and the Runge-Kutta schemes, so user_update_states can
+  ! modify the contribution of the fluxes after calling update_state_normal.
+  real, public:: DtFactorStage = 1.0
+  !$omp threadprivate( DtFactorStage )
+
   ! Local variables
 
   ! Update check parameters
@@ -301,6 +309,8 @@ contains
     else
        DtFactor = Cfl
     end if
+    ! This is modified for stages 2 and 3 of the Runge-Kutta schemes below
+    DtFactorStage = DtFactor
 
     if(UseIonEntropy)then
        ! Convert pressure source term(s) to entropy source term(s)
@@ -800,6 +810,9 @@ contains
             end if
          end if
          Coeff2 = 1 - Coeff1
+
+         ! The update with the full time step is multiplied with Coeff2
+         DtFactorStage = Coeff2*DtFactor
 
          ! Interpolate state variables
          if(nVarUpdate == nVar)then
