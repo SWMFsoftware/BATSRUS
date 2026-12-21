@@ -1235,10 +1235,9 @@ contains
   !============================================================================
   subroutine user_update_states_sph(iBlock)
 
-    use ModUpdateState, ONLY: update_state_normal
+    use ModUpdateState, ONLY: update_state_normal, DtFactorStage
     use ModAdvance, ONLY: StateOld_VGB, State_VGB, &
          Flux_VXI, Flux_VYI, Flux_VZI, Source_VC, DtMax_CB
-    use ModMain, ONLY: Cfl, nStage, iStage
     use ModEnergy, ONLY: energy_to_pressure, pressure_to_energy
     use BATL_lib, ONLY: CellVolume_GB, CoordMin_DB, CellSize_DB, &
          IsLogRadius
@@ -1246,7 +1245,7 @@ contains
 
     integer,intent(in):: iBlock
     integer:: i, j, k, iVar, iVarFlux, iFluid
-    real:: DtFactor, DtLocal, InvVolume
+    real:: DtLocal, InvVolume
     real:: rCell_I(nI), rFace_I(nI+1), FactorL, FactorR
     real:: UpdateFlux
     logical:: DoTest, DoTestCell
@@ -1259,8 +1258,6 @@ contains
        write(*,*)NameSub,': State_VGB(iVar) initial value: ', &
          State_VGB(iVarTest,iTest,jTest,kTest,iBlockTest)
     end if
-
-    DtFactor = (Cfl*iStage)/nStage
 
     ! Precalculate radial distances of cell centers and faces.
     do i = 1, nI
@@ -1298,7 +1295,7 @@ contains
     ! grid and cylindrical (neutrals) grid.
     do k = 1,nK; do j = 1,nJ; do i = 1,nI
 
-       DtLocal = DtFactor*DtMax_CB(i,j,k,iBlock)
+       DtLocal = DtFactorStage*DtMax_CB(i,j,k,iBlock)
        InvVolume = 1/CellVolume_GB(i,j,k,iBlock)
 
        ! Ratios of face area to cell volumes at r1, r2 of cell
@@ -1379,10 +1376,9 @@ contains
   !============================================================================
   subroutine user_update_states_cyl(iBlock)
 
-    use ModUpdateState, ONLY: update_state_normal
+    use ModUpdateState, ONLY: update_state_normal, DtFactorStage
     use ModAdvance, ONLY: StateOld_VGB, State_VGB, &
          Flux_VXI, Flux_VYI, Flux_VZI, Source_VC, DtMax_CB
-    use ModMain, ONLY: Cfl, nStage, iStage
     use ModEnergy, ONLY: energy_to_pressure, pressure_to_energy
     use BATL_lib, ONLY: CellVolume_GB, CoordMin_DB, CellSize_DB, &
          IsLogRadius
@@ -1392,7 +1388,7 @@ contains
     integer:: i, j, k, iVar, iVarFlux, iFluid
     real:: RhoInv, r2Inv
     real:: Xy_D(2)
-    real:: DtFactor, DtLocal, InvVolume
+    real:: DtLocal, InvVolume
     real:: rCell_I(nI), rFace_I(nI+1), FactorL, FactorR
     real:: UpdateFlux
     logical:: DoTest, DoTestCell
@@ -1405,8 +1401,6 @@ contains
        write(*,*)NameSub,': State_VGB(iVar) initial value: ', &
             State_VGB(iVarTest,iTest,jTest,kTest,iBlockTest)
     end if
-
-    DtFactor = (Cfl*iStage)/nStage
 
     if(DoTest)write(*,*)NameSub, &
          ': Source_VC(iVar) before geometric correction: ', &
@@ -1491,7 +1485,7 @@ contains
     ! Account for geometric differences between spherical (ion)
     ! grid and cylindrical (neutrals) grid.
     do k = 1,nK; do j = 1,nJ; do i = 1,nI
-       DtLocal = DtFactor*DtMax_CB(i,j,k,iBlock)
+       DtLocal = DtFactorStage*DtMax_CB(i,j,k,iBlock)
        InvVolume = 1/CellVolume_GB(i,j,k,iBlock)
 
        ! Ratios of face area to cell volumes at r1, r2 of cell

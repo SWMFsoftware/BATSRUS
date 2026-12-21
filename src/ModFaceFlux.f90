@@ -521,7 +521,6 @@ contains
     integer, intent(in) :: iBlock
 
     real:: FaceDivU_I(nFluid)
-    real, parameter:: cLowOrder = 0.999999
 
     logical:: DoTest
     character(len=*), parameter:: NameSub = 'calc_face_flux'
@@ -604,6 +603,7 @@ contains
       integer, intent(in):: iMin, iMax, jMin, jMax, kMin, kMax, iBlock
 
       integer:: iFlux
+      real:: Crit
       integer:: iGang
       !------------------------------------------------------------------------
       iGang = 1
@@ -699,22 +699,28 @@ contains
          ! For FD method, modify flux so that df/dx=(f(j+1/2)-f(j-1/2))/dx
          ! is 6th order.
          do kFace=kMin,kMax; do jFace=jMin,jMax; do iFace=iMin,iMax
+            ! Crit is the weight of the low order scheme at this face
             if(UseLowOrder)then
-               if(LowOrderCrit_XB(iFace,jFace,kFace,iBlock) &
-                    >= cLowOrder) CYCLE
-            endif
-            CorrectCoef = 1.0
-            if(UseLimitCorrect) CorrectCoef = correct_coef( &
-                 JumpRatio_GD(iFace,jFace,kFace,1))
-            if(CorrectCoef <= 0.0) CYCLE
+               Crit = LowOrderCrit_XB(iFace,jFace,kFace,iBlock)
+               ! No correction for a low order face
+               if(Crit >= 1) CYCLE
+            else
+               Crit = 0.0
+            end if
+            ! Optional limiting of the correction at jumps of the solution
+            if(UseLimitCorrect)then
+               Crit = max(Crit, &
+                    1 - correct_coef(JumpRatio_GD(iFace,jFace,kFace,1)))
+               if(Crit >= 1) CYCLE
+            end if
+            ! Same linear combination as for the face values
             do iFlux = 1, nFlux
                Flux_VXI(iFlux,iFace,jFace,kFace,iGang) = &
-                    Flux_VXI(iFlux,iFace,jFace,kFace,iGang) + CorrectCoef*( &
-                    correct_face_value( &
+                    Crit*Flux_VXI(iFlux,iFace,jFace,kFace,iGang) &
+                    + (1 - Crit)*correct_face_value( &
                     Flux_VXI(iFlux,iFace,jFace,kFace,iGang), &
-                    FluxCenter_VGD(iFlux,iFace-2:iFace+1,jFace,kFace,iGang)) &
-                    - Flux_VXI(iFlux,iFace,jFace,kFace,iGang))
-            enddo
+                    FluxCenter_VGD(iFlux,iFace-2:iFace+1,jFace,kFace,iGang))
+            end do
          end do; end do; enddo
       endif
 
@@ -726,6 +732,7 @@ contains
       use BATL_lib, ONLY: Used_GB
       integer, intent(in):: iMin, iMax, jMin, jMax, kMin, kMax, iBlock
       integer:: iFlux
+      real:: Crit
       integer, parameter:: iGang = 1
       !------------------------------------------------------------------------
       iBlockFace = iBlock
@@ -818,22 +825,28 @@ contains
       ! is 6th order.
       if(DoCorrectFace .and. .not.IsLowOrderOnly_B(iBlock)) then
          do kFace=kMin,kMax; do jFace=jMin,jMax; do iFace=iMin,iMax
+            ! Crit is the weight of the low order scheme at this face
             if(UseLowOrder)then
-               if(LowOrderCrit_YB(iFace,jFace,kFace,iBlock) &
-                    >= cLowOrder) CYCLE
-            endif
-            CorrectCoef = 1.0
-            if(UseLimitCorrect) CorrectCoef = correct_coef( &
-                 JumpRatio_GD(iFace,jFace,kFace,2))
-            if(CorrectCoef <= 0.0) CYCLE
+               Crit = LowOrderCrit_YB(iFace,jFace,kFace,iBlock)
+               ! No correction for a low order face
+               if(Crit >= 1) CYCLE
+            else
+               Crit = 0.0
+            end if
+            ! Optional limiting of the correction at jumps of the solution
+            if(UseLimitCorrect)then
+               Crit = max(Crit, &
+                    1 - correct_coef(JumpRatio_GD(iFace,jFace,kFace,2)))
+               if(Crit >= 1) CYCLE
+            end if
+            ! Same linear combination as for the face values
             do iFlux = 1, nFlux
                Flux_VYI(iFlux,iFace,jFace,kFace,iGang) = &
-                    Flux_VYI(iFlux,iFace,jFace,kFace,iGang) + CorrectCoef*( &
-                    correct_face_value( &
+                    Crit*Flux_VYI(iFlux,iFace,jFace,kFace,iGang) &
+                    + (1 - Crit)*correct_face_value( &
                     Flux_VYI(iFlux,iFace,jFace,kFace,iGang), &
-                    FluxCenter_VGD(iFlux,iFace,jFace-2:jFace+1,kFace,2)) &
-                    - Flux_VYI(iFlux,iFace,jFace,kFace,iGang))
-            enddo
+                    FluxCenter_VGD(iFlux,iFace,jFace-2:jFace+1,kFace,2))
+            end do
          end do; end do; enddo
       end if
 
@@ -845,6 +858,7 @@ contains
       use BATL_lib, ONLY: Used_GB
       integer, intent(in):: iMin, iMax, jMin, jMax, kMin, kMax, iBlock
       integer:: iFlux
+      real:: Crit
       integer, parameter:: iGang = 1
       !------------------------------------------------------------------------
       iBlockFace = iBlock
@@ -934,23 +948,28 @@ contains
 
       if(DoCorrectFace .and. .not.IsLowOrderOnly_B(iBlock)) then
          do kFace=kMin,kMax; do jFace=jMin,jMax; do iFace=iMin,iMax
+            ! Crit is the weight of the low order scheme at this face
             if(UseLowOrder)then
-               if(LowOrderCrit_ZB(iFace,jFace,kFace,iBlock) &
-                    >= cLowOrder) CYCLE
-            endif
-
-            CorrectCoef = 1.0
-            if(UseLimitCorrect) CorrectCoef = correct_coef( &
-                 JumpRatio_GD(iFace,jFace,kFace,3))
-            if(CorrectCoef <= 0.0) CYCLE
+               Crit = LowOrderCrit_ZB(iFace,jFace,kFace,iBlock)
+               ! No correction for a low order face
+               if(Crit >= 1) CYCLE
+            else
+               Crit = 0.0
+            end if
+            ! Optional limiting of the correction at jumps of the solution
+            if(UseLimitCorrect)then
+               Crit = max(Crit, &
+                    1 - correct_coef(JumpRatio_GD(iFace,jFace,kFace,3)))
+               if(Crit >= 1) CYCLE
+            end if
+            ! Same linear combination as for the face values
             do iFlux = 1, nFlux
                Flux_VZI(iFlux,iFace,jFace,kFace,iGang) = &
-                    Flux_VZI(iFlux,iFace,jFace,kFace,iGang) + CorrectCoef*( &
-                    correct_face_value( &
+                    Crit*Flux_VZI(iFlux,iFace,jFace,kFace,iGang) &
+                    + (1 - Crit)*correct_face_value( &
                     Flux_VZI(iFlux,iFace,jFace,kFace,iGang), &
-                    FluxCenter_VGD(iFlux,iFace,jFace,kFace-2:kFace+1,3)) &
-                    - Flux_VZI(iFlux,iFace,jFace,kFace,iGang))
-            enddo
+                    FluxCenter_VGD(iFlux,iFace,jFace,kFace-2:kFace+1,3))
+            end do
          end do; end do; enddo
       end if
 
@@ -3665,11 +3684,15 @@ contains
     ! Make Unormal 6th order accuracte
 
     use ModMultiFluid, ONLY: iRho_I, iRhoUx_I, iRhoUy_I, iRhoUz_I
-    use ModAdvance, ONLY: State_VGB
+    use ModAdvance, ONLY: State_VGB, &
+         LowOrderCrit_XB, LowOrderCrit_YB, LowOrderCrit_ZB
     use BATL_lib, ONLY: correct_face_value, CellCoef_DDGB, &
          Xi_, Eta_, Zeta_, nDim
 
     real, intent(inout):: Unormal_I(nFluid+1)
+
+    ! Weight of the low order scheme at this face
+    real:: Crit
 
     integer:: iFluid, iRho, iRhoUx, iRhoUy, iRhoUz
     real :: Ucell_I(4), Unormal, Ucell_D(3)
@@ -3678,6 +3701,30 @@ contains
 
     character(len=*), parameter:: NameSub = 'correct_u_normal'
     !--------------------------------------------------------------------------
+    ! No correction in a low order block
+    if(IsLowOrderOnly_B(iBlockFace)) RETURN
+
+    ! Crit is the weight of the low order scheme at this face
+    if(UseLowOrder)then
+       if(iDimFace == x_)then
+          Crit = LowOrderCrit_XB(iFace,jFace,kFace,iBlockFace)
+       elseif(iDimFace == y_)then
+          Crit = LowOrderCrit_YB(iFace,jFace,kFace,iBlockFace)
+       else
+          Crit = LowOrderCrit_ZB(iFace,jFace,kFace,iBlockFace)
+       end if
+       ! No correction for a low order face
+       if(Crit >= 1) RETURN
+    else
+       Crit = 0.0
+    end if
+    ! Optional limiting of the correction at jumps of the solution.
+    ! CorrectCoef was set for this face by the caller.
+    if(UseLimitCorrect)then
+       Crit = max(Crit, 1 - CorrectCoef)
+       if(Crit >= 1) RETURN
+    end if
+
     do iFluid = iFluidMin, iFluidMax
 
        Unormal = Unormal_I(iFluid)
@@ -3745,8 +3792,9 @@ contains
                   State_VGB(iRho,iFace,jFace,kFace-2:kFace+1,iBlockFace)
           endif
        endif
-       Unormal_I(iFluid) = Unormal + CorrectCoef* &
-            (correct_face_value(Unormal, Ucell_I) - Unormal)
+       ! Same linear combination as for the face values and fluxes
+       Unormal_I(iFluid) = Crit*Unormal &
+            + (1 - Crit)*correct_face_value(Unormal, Ucell_I)
     enddo
   end subroutine correct_u_normal
   !============================================================================
