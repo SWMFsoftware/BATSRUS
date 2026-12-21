@@ -124,12 +124,8 @@ z=0 HD idl		StringPlot
 T			UseOhNeutralBc
 0.05			RhoNeuFactor
 1.0			uNeuFactor
-1.0E-2			RhoNeuFactor
-1.0			uNeuFactor
-1.0E-2			RhoNeuFactor
-1.0			uNeuFactor
-1.0E-3			RhoNeuFactor
-0.9			uNeuFactor
+1.0E-3			RhoNe2Factor
+0.9			uNe2Factor
 
 #OHNEUTRALS
 0.06			RhoNeutralsISW [amu/cc]
@@ -151,9 +147,7 @@ Linde			TypeFluxNeutral
 #SOURCES
 T			UseIonSource
 T			UseNeuSource
-F			UseNe2Source
-F			UseNe3Source
-T			UseNe4Source
+T			UseNe2Source
 
 #SOLARWINDH		! slow solar wind
 5.0			SWH_rho_dim [n/cc]
@@ -175,20 +169,12 @@ T			UseNe4Source
 -0.0748			VLISW_By_dim
 -0.1296			VLISW_Bz_dim
 
-#NEUTRAL4
-0.075			RhoNe4Dim [n/cc]
-27.0			UxNe4Dim  [km/s]
-0.0			UyNe4Dim  [km/s]
-0.0			UzNe4Dim  [km/s]
-7.25E-14		pNe4Dim	  [dyne/cm^2] T = 7000 K
-
-#REGIONS
-6.0E5			TempPop1LimitDim
-100.0			uPop1LimitDim
-0.9			MachPop2Limit
-1.5			MachPop3Limit
-50.0			rPop3Limit
-1.0			MachPop4Limit
+#NEUTRAL2
+0.075			RhoNe2Dim [n/cc]
+27.0			UxNe2Dim  [km/s]
+0.0			UyNe2Dim  [km/s]
+0.0			UzNe2Dim  [km/s]
+7.25E-14		pNe2Dim	  [dyne/cm^2] T = 7000 K
 
 #USERINPUTEND -------------------------------------
 
