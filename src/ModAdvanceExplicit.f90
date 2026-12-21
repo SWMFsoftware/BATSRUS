@@ -89,7 +89,9 @@ contains
        if(UseRotatingBc) call update_angular_velocity
 
        if(iStage==1)then
-          if(UseArtificialVisco .or. UseAdaptiveLowOrder) &
+          ! set_low_order_face calculates the cell normal velocity
+          ! if the adaptive low order scheme is used
+          if(UseArtificialVisco .and. .not.UseAdaptiveLowOrder) &
                call calc_cell_norm_velocity
           call set_low_order_face
        endif

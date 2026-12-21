@@ -164,7 +164,10 @@ module ModAdvance
   !$acc declare create(DivB1_GB)
 
   ! Switch between low and high order schemes
-  logical:: UseLowOrder = .false.  ! some faces are low order
+  ! True if the low order criteria LowOrderCrit_XB, _YB, _ZB are used:
+  ! low order regions, adaptive low order scheme, or faces next to masked
+  ! cells for schemes above 2nd order. Same on all processors.
+  logical:: UseLowOrder = .false.
   logical, allocatable:: IsLowOrderOnly_B(:) ! Is the whole block low order?
   !$acc declare create(IsLowOrderOnly_B)
   logical:: UseLowOrderRegion = .false.

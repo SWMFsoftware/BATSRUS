@@ -237,11 +237,12 @@ contains
 
     use ModMain, ONLY: nIJK, MaxBlock, nBlock, nBlockMax, nBlockALL,&
          UseB, DtMax_B, iNewGrid, iNewDecomposition, UseHighOrderAMR, &
-         UseLocalTimeStep
+         UseLocalTimeStep, UseHighResChange
     use ModGeometry, ONLY: CellSizeMin, CellSizeMax, nUsedCell, &
          count_true_cells
     use ModAdvance, ONLY: DivB1_GB, iTypeAdvance_B, iTypeAdvance_BP, &
-         nVar, State_VGB, SkippedBlock_
+         nVar, State_VGB, SkippedBlock_, UseLowOrder
+    use ModFaceValue, ONLY: set_low_order_face
     use ModLoadBalance, ONLY: load_balance
     use ModFieldTrace, ONLY: Trace_DSNB
     use ModBlockData, ONLY: clean_block_data
@@ -305,6 +306,16 @@ contains
     ! If the grid has not changed only the message passing has to be redone
     ! to reset ghost cells at resolution changes
     if(iNewGrid==iLastGrid .and. iNewDecomposition==iLastDecomposition) then
+       ! If the ghost cells at the resolution changes are high order
+       ! and the low order scheme is used at some places, the high order
+       ! message passing depends on the low order criteria. These are
+       ! stored per block and are not moved with the blocks, so they
+       ! have to be set before the message passing. The criteria depend
+       ! on the ghost cells, so they are set from second order accurate
+       ! ghost cells, which do not depend on the criteria. This way the
+       ! result does not depend on the number of processors.
+       ! The ghost cells are second order accurate after prepare_amr.
+       if(UseHighResChange .and. UseLowOrder) call set_low_order_face
        if(DoProfileAmr) call timing_start('amr::exchange_noamr')
        call exchange_messages(DoResChangeOnlyIn=.true., UseOrder2In=.false.)
        if(DoProfileAmr) call timing_stop('amr::exchange_noamr')
@@ -368,6 +379,13 @@ contains
     call sync_cpu_gpu('update on GPU', NameSub, B0_DGB=B0_DGB)
     ! consider updating DtMax_B in sync_cpu_gpu in future
     !$acc update device(DtMax_B)
+
+    if(UseHighResChange .and. UseLowOrder)then
+       ! Set the low order criteria on the new grid from second order
+       ! accurate ghost cells before the high order message passing
+       call exchange_messages(UseOrder2In=.true.)
+       call set_low_order_face
+    end if
 
     ! redo message passing
     if(DoProfileAmr) call timing_start('amr::exchange_false')
