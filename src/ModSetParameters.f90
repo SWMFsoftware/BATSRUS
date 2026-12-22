@@ -40,7 +40,8 @@ contains
     use ModLinearSolver, ONLY: UseAccurateSum
     use ModImplHypre, ONLY: hypre_read_param
     use ModProjectDivB, ONLY: read_project_divb_param, DivBMax
-    use ModUpdateState, ONLY: read_update_param
+    use ModUpdateState, ONLY: read_update_param, UseIonShockHeating, &
+         UseElectronShockHeating, UseAnisoShockHeating
     use ModReverseField, ONLY: read_reverse_field_param, DoReverseField, &
          init_mod_reverse_field
     use ModPhysics
@@ -3804,6 +3805,17 @@ contains
          endif
       end do
 
+      ! The shock heating and the update of the ion-electron equations
+      ! are not consistent with the interpolation steps of the
+      ! 2nd and 3rd order Runge-Kutta schemes
+      if(.not.UseHalfStep .and. (nStage == 2 .or. nStage == 3))then
+         if(UseIonShockHeating .or. UseElectronShockHeating &
+              .or. UseAnisoShockHeating) call stop_mpi(NameSub// &
+              ': shock heating does not work with 2 or 3-stage Runge-Kutta')
+         if(UseEfield) call stop_mpi(NameSub// &
+              ': UseEfield does not work with 2 or 3-stage Runge-Kutta')
+      end if
+
       ! Update check does not work with Runge-Kutta explicit schemes
       ! because the final update is a linear combination of all stages.
       if(.not.UseHalfStep .and. .not.UseImplicit) UseUpdateCheck = .false.
@@ -4006,8 +4018,7 @@ contains
       !$acc update device(nOrder, nStage, nOrderProlong)
       !$acc update device(UseHalfStep, IsTimeAccurate, UseDtFixed)
       !$acc update device(DoCorrectFace, UseFDFaceFlux)
-      !$acc update device(UseTvdResChange, UseAccurateResChange)
-      !$acc update device(TypeLimiter, LimiterBeta)
+      !$acc update device(UseAccurateResChange, LimiterBeta)
       !$acc update device(TypeCellBc_I, iTypeCellBc_I, UseBufferGrid)
       !$acc update device(UseOutflowPressure)
       !$acc update device(UseB0, UseB0Source)

@@ -59,24 +59,13 @@ module ModUser
        Ne2RhoUy_  = min(nVar-1, 16), Ne2Uy_ = Ne2RhoUy_, &
        Ne2RhoUz_  = min(nVar  , 17), Ne2Uz_ = Ne2RhoUz_, &
        Ne2P_      = min(nVar  , 18), &
-       Ne3Rho_    = min(nVar  , 19), &
-       Ne3RhoUx_  = min(nVar-2, 20), Ne3Ux_ = Ne3RhoUx_, &
-       Ne3RhoUy_  = min(nVar-1, 21), Ne3Uy_ = Ne3RhoUy_, &
-       Ne3RhoUz_  = min(nVar  , 22), Ne3Uz_ = Ne3RhoUz_, &
-       Ne3P_      = min(nVar  , 23), &
-       Ne4Rho_    = min(nVar  , 24), &
-       Ne4RhoUx_  = min(nVar-2, 25), Ne4Ux_ = Ne4RhoUx_, &
-       Ne4RhoUy_  = min(nVar-1, 26), Ne4Uy_ = Ne4RhoUy_, &
-       Ne4RhoUz_  = min(nVar  , 27), Ne4Uz_ = Ne4RhoUz_, &
-       Ne4P_      = min(nVar  , 28), &
-       NeuEnergy_ = min(nFlux , 30), &
-       Ne4Energy_ = min(nFlux , 33)
+       NeuEnergy_ = min(nFlux , 20), &
+       Ne2Energy_ = min(nFlux , 21)
 
   ! Named indexes for fluids
-  integer, parameter :: Ion_ = 1, Neu_ = min(nFluid,2), &
-       Ne2_ = min(nFluid,3), Ne3_ = min(nFluid,4), Ne4_= min(nFluid,5)
+  integer, parameter :: Ion_ = 1, Neu_ = min(nFluid,2), Ne2_ = min(nFluid,3)
 
-  logical :: UseSource_I(Ion_:Ne4_) = .true.
+  logical :: UseSource_I(Ion_:Ne2_) = .true.
 
   real :: OmegaSun   = 0.0  ! normalized angular speed of Sun
   real :: ParkerTilt = 0.0  ! Bphi/Br at the equator at r=rBody
@@ -106,20 +95,9 @@ module ModUser
   ! neutrals variables
   real :: MassNeutral
 
-  ! Velocity, temperature, Mach number and radius limits for the populations
-  real :: TempPop1LimitDim = 1e5    ! [K]
-  real :: uPop1LimitDim    = 100.0  ! [km/s]
-  real :: MachPop2Limit    = 0.9
-  real :: MachPop3Limit    = 1.5
-  real :: MachPop4Limit    = 2.0
-  real :: rPop3Limit       = 50.0   ! [AU] it is all Pop3 out to rPop3Limit
-
-  integer :: iFluidProduced_C(nI, nJ, nK)
-  !$omp threadprivate(iFluidProduced_C)
-
-  ! Neutral initial and boundary states population 4
-  real:: RhoNe4Dim, UxNe4Dim, UyNe4Dim, UzNe4Dim, pNe4Dim
-  real:: RhoNe4, UxNe4, UyNe4, UzNe4, pNe4
+  ! Initial and boundary states of the second neutral fluid
+  real:: RhoNe2Dim, UxNe2Dim, UyNe2Dim, UzNe2Dim, pNe2Dim
+  real:: RhoNe2, UxNe2, UyNe2, UzNe2, pNe2
 
 contains
   !============================================================================
@@ -143,7 +121,7 @@ contains
           call read_var('SwhTDim'  ,SwhTDim)
           call read_var('SwhUxDim' ,SwhUxDim)
           call read_var('SwhUyDim' ,SwhUyDim)
-          call read_var('SwhUz_dNe4Uz Ne4Pim' ,SwhUzDim)
+          call read_var('SwhUzDim' ,SwhUzDim)
           call read_var('SwhBxDim' ,SwhBxDim)
           call read_var('SwhByDim' ,SwhByDim)
           call read_var('SwhBzDim' ,SwhBzDim)
@@ -160,21 +138,12 @@ contains
           call read_var('UseIonSource', UseSource_I(Ion_))
           call read_var('UseNeuSource', UseSource_I(Neu_))
           call read_var('UseNe2Source', UseSource_I(Ne2_))
-          call read_var('UseNe3Source', UseSource_I(Ne3_))
-          call read_var('UseNe4Source', UseSource_I(Ne4_))
-       case("#REGIONS")
-          call read_var('TempPop1LimitDim', TempPop1LimitDim)
-          call read_var('uPop1LimitDim',    uPop1LimitDim)
-          call read_var('MachPop2Limit',    MachPop2Limit)
-          call read_var('MachPop3Limit',    MachPop3Limit)
-          call read_var('rPop3Limit',       rPop3Limit)
-          call read_var('MachPop4Limit',    MachPop4Limit)
-       case("#NEUTRAL4")
-          call read_var('RhoNe4', RhoNe4Dim)
-          call read_var('UxNe4',  UxNe4Dim)
-          call read_var('UyNe4',  UyNe4Dim)
-          call read_var('UzNe4',  UzNe4Dim)
-          call read_var('pNe4',   pNe4Dim)
+       case("#NEUTRAL2")
+          call read_var('RhoNe2', RhoNe2Dim)
+          call read_var('UxNe2',  UxNe2Dim)
+          call read_var('UyNe2',  UyNe2Dim)
+          call read_var('UzNe2',  UzNe2Dim)
+          call read_var('pNe2',   pNe2Dim)
        case default
           if(iProc==0) call stop_mpi( &
                'read_inputs: unrecognized command: '//NameCommand)
@@ -468,9 +437,9 @@ contains
 
       if(UseNeutralFluid)then
 
-         VarsGhostFace_V(NeuRho_:Ne4P_) = VarsTrueFace_V(NeuRho_:Ne4P_)
+         VarsGhostFace_V(NeuRho_:Ne2P_) = VarsTrueFace_V(NeuRho_:Ne2P_)
 
-         ! PopI/Neu (disturbed by bow shock)
+         ! Neu (disturbed by bow shock)
          if(sum([UxNeutralsISW,UyNeutralsISW,UzNeutralsISW]*FaceCoords_D) &
               > 0.0)then
             VarsGhostFace_V(NeuRho_) = RhoNeutralsISW * RhoBcFactor_I(Neu_)
@@ -482,15 +451,15 @@ contains
             VarsGhostFace_V(NeuRho_:NeuP_) = VarsTrueFace_V(NeuRho_:NeuP_)
          end if
 
-         ! PopIV/Ne4 (undisturbed)
-         if( sum([ UxNe4, UyNe4, UzNe4 ]*FaceCoords_D) > 0.0)then
-            VarsGhostFace_V(Ne4Rho_) = RhoNe4 * RhoBcFactor_I(Ne4_)
-            VarsGhostFace_V(Ne4Ux_ ) = UxNe4  * uBcFactor_I(Ne4_)
-            VarsGhostFace_V(Ne4Uy_ ) = UyNe4  * uBcFactor_I(Ne4_)
-            VarsGhostFace_V(Ne4Uz_ ) = UzNe4  * uBcFactor_I(Ne4_)
-            VarsGhostFace_V(Ne4P_  ) = PNe4   * RhoBcFactor_I(Ne4_)
+         ! Ne2 (undisturbed)
+         if( sum([ UxNe2, UyNe2, UzNe2 ]*FaceCoords_D) > 0.0)then
+            VarsGhostFace_V(Ne2Rho_) = RhoNe2 * RhoBcFactor_I(Ne2_)
+            VarsGhostFace_V(Ne2Ux_ ) = UxNe2  * uBcFactor_I(Ne2_)
+            VarsGhostFace_V(Ne2Uy_ ) = UyNe2  * uBcFactor_I(Ne2_)
+            VarsGhostFace_V(Ne2Uz_ ) = UzNe2  * uBcFactor_I(Ne2_)
+            VarsGhostFace_V(Ne2P_  ) = PNe2   * RhoBcFactor_I(Ne2_)
          else
-            VarsGhostFace_V(Ne4Rho_:Ne4P_) = VarsTrueFace_V(Ne4Rho_:Ne4P_)
+            VarsGhostFace_V(Ne2Rho_:Ne2P_) = VarsTrueFace_V(Ne2Rho_:Ne2P_)
          end if
 
       endif
@@ -534,12 +503,12 @@ contains
              State_VGB(NeuP_    ,i,j,k,iBlock) = PNeutralsISW
           endif
           if(sum(Xyz_DGB(:,i,j,k,iBlock) &
-               * State_VGB(Ne4RhoUx_:Ne4RhoUz_,nI,j,k,iBlock)) < 0)then
-             State_VGB(Ne4Rho_   ,i,j,k,iBlock) = RhoNe4
-             State_VGB(Ne4RhoUx_ ,i,j,k,iBlock) = RhoNe4 * UxNe4
-             State_VGB(Ne4RhoUy_ ,i,j,k,iBlock) = RhoNe4 * UyNe4
-             State_VGB(Ne4RhoUz_ ,i,j,k,iBlock) = RhoNe4 * UzNe4
-             State_VGB(Ne4P_     ,i,j,k,iBlock) = PNe4
+               * State_VGB(Ne2RhoUx_:Ne2RhoUz_,nI,j,k,iBlock)) < 0)then
+             State_VGB(Ne2Rho_   ,i,j,k,iBlock) = RhoNe2
+             State_VGB(Ne2RhoUx_ ,i,j,k,iBlock) = RhoNe2 * UxNe2
+             State_VGB(Ne2RhoUy_ ,i,j,k,iBlock) = RhoNe2 * UyNe2
+             State_VGB(Ne2RhoUz_ ,i,j,k,iBlock) = RhoNe2 * UzNe2
+             State_VGB(Ne2P_     ,i,j,k,iBlock) = PNe2
           endif
        endif
     end do; end do; end do
@@ -623,33 +592,19 @@ contains
 
        if(UseNeutralFluid)then
 
-          ! PopI
+          ! First neutral fluid: interstellar neutrals
           State_VGB(NeuRho_,i,j,k,iBlock)   = RhoNeutralsISW
           State_VGB(NeuP_,i,j,k,iBlock)     = PNeutralsISW
           State_VGB(NeuRhoUx_,i,j,k,iBlock) = RhoNeutralsISW*UxNeutralsISW
           State_VGB(NeuRhoUy_,i,j,k,iBlock) = RhoNeutralsISW*UyNeutralsISW
           State_VGB(NeuRhoUz_,i,j,k,iBlock) = RhoNeutralsISW*UzNeutralsISW
 
-          ! PopII - set to be about 100km/s radially.
-          ! The temperature is set to be 10^5K for this population.
-          ! v_D is the plasma velocity, we take one quarter of that.
-          State_VGB(Ne2Rho_,i,j,k,iBlock) = 1e-3 * RhoNeutralsISW
-          State_VGB(Ne2P_,i,j,k,iBlock)   = 1e-3 * PNeutralsISW
-          State_VGB(Ne2RhoUx_:Ne2RhoUz_,i,j,k,iBlock) = &
-               0.25*State_VGB(Ne2Rho_,i,j,k,iBlock)*v_D
-
-          ! PopIII
-          State_VGB(Ne3Rho_,i,j,k,iBlock) = 0.1 * State_VGB(Rho_,i,j,k,iBlock)
-          State_VGB(Ne3P_,i,j,k,iBlock)   = 0.1 * State_VGB(p_,i,j,k,iBlock)
-          State_VGB(Ne3RhoUx_:Ne3RhoUz_,i,j,k,iBlock) = &
-               State_VGB(Ne3Rho_,i,j,k,iBlock)*v_D
-
-          ! PopIV
-          State_VGB(Ne4Rho_,i,j,k,iBlock)  = RhoNe4
-          State_VGB(Ne4RhoUx_,i,j,k,iBlock)= RhoNe4*UxNe4
-          State_VGB(Ne4RhoUy_,i,j,k,iBlock)= RhoNe4*UyNe4
-          State_VGB(Ne4RhoUz_,i,j,k,iBlock)= RhoNe4*UzNe4
-          State_VGB(Ne4P_,i,j,k,iBlock)    = PNe4
+          ! Second neutral fluid
+          State_VGB(Ne2Rho_,i,j,k,iBlock)  = RhoNe2
+          State_VGB(Ne2RhoUx_,i,j,k,iBlock)= RhoNe2*UxNe2
+          State_VGB(Ne2RhoUy_,i,j,k,iBlock)= RhoNe2*UyNe2
+          State_VGB(Ne2RhoUz_,i,j,k,iBlock)= RhoNe2*UzNe2
+          State_VGB(Ne2P_,i,j,k,iBlock)    = PNe2
 
        endif
 
@@ -726,11 +681,11 @@ contains
             'UzNeuWindDim:',UzNeuWindDim,'UzNeutralsISW:',UzNeutralsISW
        write(*,'(10X,A19,F15.6)') 'TempNeuWindDim:',TempNeuWindDim
        write(*,*)
-       write(*,StringFormat) 'RhoNe4Dim:',RhoNe4Dim ,'RhoNe4:',RhoNe4
-       write(*,StringFormat) 'UxNe4Dim:',UxNe4Dim,'UxNe4:',UxNe4
-       write(*,StringFormat) 'UyNe4Dim:',UyNe4Dim,'UyNe4:',UyNe4
-       write(*,StringFormat) 'UzNe4Dim:',UzNe4Dim,'UzNe4:',UzNe4
-       write(*,StringFormat) 'PNe4Dim:',PNe4Dim,'PNe4:',PNe4
+       write(*,StringFormat) 'RhoNe2Dim:',RhoNe2Dim ,'RhoNe2:',RhoNe2
+       write(*,StringFormat) 'UxNe2Dim:',UxNe2Dim,'UxNe2:',UxNe2
+       write(*,StringFormat) 'UyNe2Dim:',UyNe2Dim,'UyNe2:',UyNe2
+       write(*,StringFormat) 'UzNe2Dim:',UzNe2Dim,'UzNe2:',UzNe2
+       write(*,StringFormat) 'PNe2Dim:',PNe2Dim,'PNe2:',PNe2
     endif
     write(*,*)
     call test_stop(NameSub, DoTest)
@@ -740,21 +695,12 @@ contains
 
     ! Calculates the charge exchange cross sections for the neutrals
     ! This subroutine calculates the charge exchange between the ionized
-    ! component and the three population of neutrals, Neu, Ne2, Ne3
-    ! following the notation of McNutt (1998)
-    ! The three population of neutrals are the neutrals created by
-    ! charge exchange in different regions of the outer heliosphere
+    ! component and the two neutral fluids, Neu and Ne2,
+    ! following the notation of McNutt (1998).
+    ! The neutral fluids are only destroyed by the charge exchange,
+    ! no neutrals are produced.
     !
-    ! Neu are the neutrals the comes from the interstellar medium  (PopI)
-    ! Ne2 are created between the Termination Shock and Heliopause (PopII)
-    ! Ne3 are the neutrals created inside the Termination Shock    (PopIII)
-    !
-    ! As an example for Neu the source terms inside the Termination Shock will
-    ! take into account their creations and destruction;
-    ! outside the Termination Shock they will be just destroyed
-    ! (see more details below).
-    !
-    ! The _I(1) is the ionized fluid and _I(Neu_)-_I(Ne4_) are the neutral
+    ! The _I(1) is the ionized fluid and _I(Neu_), _I(Ne2_) are the neutral
     ! fluids.
     !
     ! Written by Merav Opher 04/21/2002; Help From Gabor Toth
@@ -785,9 +731,6 @@ contains
     !--------------------------------------------------------------------------
     call test_start(NameSub, DoTest, iBlock)
 
-    ! Figure out which neutral population is produced at this point
-    call select_region(iBlock)
-
     do k = 1, nK; do j = 1, nJ; do i = 1, nI
        ! Extract conservative variables
        State_V = State_VGB(:, i, j, k, iBlock)
@@ -797,16 +740,16 @@ contains
        Uy_I  = State_V(iRhoUy_I)/State_V(iRho_I)
        Uz_I  = State_V(iRhoUz_I)/State_V(iRho_I)
 
-       ! Velocity squared for the ionized and four population of neutrals.
+       ! Velocity squared for the ionized and two neutral fluids.
        U2_I  = Ux_I**2 + Uy_I**2 + Uz_I**2
 
-       ! Temperature for the ionized and four population of neutrals (K)
+       ! Temperature for the ionized and two neutral fluids (K)
        ! T = p/rho
        ! since P_plasma=2T_proton*rho_ion; T_proton=0.5P_plasma/rho_ion
        Temp_I       = (State_V(iP_I)/State_V(iRho_I))*No2Si_V(UnitTemperature_)
        Temp_I(Ion_) = 0.5*Temp_I(Ion_)
 
-       ! Thermal speed (squared) for ionized and four populations of neutrals
+       ! Thermal speed (squared) for ionized and two neutral fluids
        ! UThS units are (m/s)^2
 
        ! Thermal speed squared
@@ -817,9 +760,9 @@ contains
        URelS_I(Neu_) = (Ux_I(Neu_) - Ux_I(1))**2 &
             + (Uy_I(Neu_) - Uy_I(1))**2 &
             + (Uz_I(Neu_) - Uz_I(1))**2
-       URelS_I(Ne4_) = (Ux_I(Ne4_) - Ux_I(1))**2 &
-            + (Uy_I(Ne4_) - Uy_I(1))**2 &
-            + (Uz_I(Ne4_) - Uz_I(1))**2
+       URelS_I(Ne2_) = (Ux_I(Ne2_) - Ux_I(1))**2 &
+            + (Uy_I(Ne2_) - Uy_I(1))**2 &
+            + (Uz_I(Ne2_) - Uz_I(1))**2
 
        ! Calculating Cross Section Sigma_I for the different neutrals
        !
@@ -829,14 +772,14 @@ contains
        !  URelSdim_I  = URelS_I * No2Si_V(UnitU_)**2
        URelSdim_I(1)    = 0.0
        URelSdim_I(Neu_) = URelS_I(Neu_) * No2Si_V(UnitU_)**2
-       URelSdim_I(Ne4_) = URelS_I(Ne4_) * No2Si_V(UnitU_)**2
+       URelSdim_I(Ne2_) = URelS_I(Ne2_) * No2Si_V(UnitU_)**2
 
        ! UStar_I has units of m/s
        UStar_I(1)    = 0.0
        UStar_I(Neu_) &
             = sqrt(URelSdim_I(Neu_) + (4/cPi)*(UThS_I(Neu_) +UThS_I(1)))
-       UStar_I(Ne4_) &
-            = sqrt(URelSdim_I(Ne4_) + (4./cPi)*(UThS_I(Ne4_) +UThS_I(1)))
+       UStar_I(Ne2_) &
+            = sqrt(URelSdim_I(Ne2_) + (4./cPi)*(UThS_I(Ne2_) +UThS_I(1)))
 
        ! UStarM_I has units of m/s
        !!   UStarM_I  = sqrt(URelSdim_I + (64./(9.*cPi))*(UThS_I +UThS_I(1)))
@@ -844,8 +787,8 @@ contains
        UStarM_I(1)    = 1.0
        UStarM_I(Neu_) = &
             sqrt(URelSdim_I(Neu_) + (64./(9.*cPi))*(UThS_I(Neu_) +UThS_I(1)))
-       UStarM_I(Ne4_) = &
-            sqrt(URelSdim_I(Ne4_) + (64./(9.*cPi))*(UThS_I(Ne4_) +UThS_I(1)))
+       UStarM_I(Ne2_) = &
+            sqrt(URelSdim_I(Ne2_) + (64./(9.*cPi))*(UThS_I(Ne2_) +UThS_I(1)))
 
        ! Maher and Tinsley cross section Sigma
        ! UStar has to have units of cm/s so the factor 100 is to pass m to cm
@@ -858,10 +801,10 @@ contains
             ((1.64E-7 - (6.95E-9)*log(UStarM_I(Neu_)*100.))**2)*(1.E-4)
        SigmaN_I(Neu_) = &
             ((1.64E-7 - (6.95E-9)*log(UStar_I(Neu_)*100.))**2)*(1.E-4)
-       Sigma_I(Ne4_)  = &
-            ((1.64E-7 - (6.95E-9)*log(UStarM_I(Ne4_)*100.))**2)*(1.E-4)
-       SigmaN_I(Ne4_) = &
-            ((1.64E-7 - (6.95E-9)*log(UStar_I(Ne4_)*100.))**2)*(1.E-4)
+       Sigma_I(Ne2_)  = &
+            ((1.64E-7 - (6.95E-9)*log(UStarM_I(Ne2_)*100.))**2)*(1.E-4)
+       SigmaN_I(Ne2_) = &
+            ((1.64E-7 - (6.95E-9)*log(UStar_I(Ne2_)*100.))**2)*(1.E-4)
 
        ! Calculating Rate  = \nu * nH * mp where nH is the density of neutrals
        ! \nu = Sigma*np*u_star where np is the density of the ionized flow and
@@ -874,39 +817,31 @@ contains
        Rate_I(Neu_) = &
             Sigma_I(Neu_)*State_V(Rho_)*State_V(iRho_I(Neu_))*UStarM_I(Neu_) &
             *No2Si_V(UnitRho_)*No2Si_V(UnitT_)*(1./cProtonMass)
-       Rate_I(Ne4_) = &
-            Sigma_I(Ne4_)*State_V(Rho_)*State_V(iRho_I(Ne4_))*UStarM_I(Ne4_) &
+       Rate_I(Ne2_) = &
+            Sigma_I(Ne2_)*State_V(Rho_)*State_V(iRho_I(Ne2_))*UStarM_I(Ne2_) &
             *No2Si_V(UnitRho_)*No2Si_V(UnitT_)*(1./cProtonMass)
 
        RateN_I(1)    = 0.0
        RateN_I(Neu_) = &
             SigmaN_I(Neu_)*State_V(Rho_)*State_V(iRho_I(Neu_))*UStar_I(Neu_) &
             *No2Si_V(UnitRho_)*No2Si_V(UnitT_)*(1./cProtonMass)
-       RateN_I(Ne4_) = &
-            SigmaN_I(Ne4_)*State_V(Rho_)*State_V(iRho_I(Ne4_))*UStar_I(Ne4_) &
+       RateN_I(Ne2_) = &
+            SigmaN_I(Ne2_)*State_V(Rho_)*State_V(iRho_I(Ne2_))*UStar_I(Ne2_) &
             *No2Si_V(UnitRho_)*No2Si_V(UnitT_)*(1./cProtonMass)
 
        ! Calculating the terms that enter in the Source terms
        ! The expressions for I0, Jxp, Kxp, Qexp are taken from
        !      Zank et al. 1996,  https://doi.org/10.1029/96JA02127
        !      Equations layed out in Appendix A
-       ! For example for population I; Neu:
+       ! The neutrals are only destroyed, so for Neu:
        !
-       ! Source(density) = I0xpNe2 + I0xpNe3 in region 1
-       !                 = - I0pxNeu         otherwise
-       !
-       ! Source(momentum) = QmxpNeu + JxpNe2 + JxpNe3 in region 1
-       !                  = - JpxNeu                  otherwise
-       !
-       ! Source(energy) = QexpNeu + KxpNe2 + KxpNe3 in region 1
-       !                = -KpxNeu                   otherwise
+       ! Source(density)  = - I0pxNeu
+       ! Source(momentum) = - JpxNeu
+       ! Source(energy)   = - KpxNeu
        !
        ! 'xp' indicates neutrals->protons charge exchange rates and
        ! 'px' indicates protons->neutrals
        ! charge exchange
-       ! For example:
-       ! I0xpNe2 is the term of creation of Neu by charge exchange p-Ne2
-       ! I0xpNe3 is the term of creation of Neu by charge exchange p-Ne3
 
        I0xp_I = RateN_I
        I0px_I = RateN_I
@@ -915,8 +850,6 @@ contains
        I2px_I = Rate_I*(UStar_I/UStarM_I)*UThS_I/No2Si_V(UnitU_)**2
        I2xp_I = RateN_I*UThS_I(1)/No2Si_V(UnitU_)**2
        I2px_I = RateN_I*UThS_I/No2Si_V(UnitU_)**2
-!       I2xp_I = 0.0 ! Excluding Population 2 -TBK
-!       I2px_I = 0.0
        ! units are fine: (Uth2/ustar)*termxp is unitless as it should be
 
        JxpUx_I  = Ux_I(1)*Rate_I
@@ -933,13 +866,13 @@ contains
        QmpxUz_I(1) = 0.0
 
        QmpxUx_I(Neu_) = (Ux_I(Neu_) - Ux_I(1))*Rate_I(Neu_)
-       QmpxUx_I(Ne4_) = (Ux_I(Ne4_) - Ux_I(1))*Rate_I(Ne4_)
+       QmpxUx_I(Ne2_) = (Ux_I(Ne2_) - Ux_I(1))*Rate_I(Ne2_)
 
        QmpxUy_I(Neu_) = (Uy_I(Neu_) - Uy_I(1))*Rate_I(Neu_)
-       QmpxUy_I(Ne4_) = (Uy_I(Ne4_) - Uy_I(1))*Rate_I(Ne4_)
+       QmpxUy_I(Ne2_) = (Uy_I(Ne2_) - Uy_I(1))*Rate_I(Ne2_)
 
        QmpxUz_I(Neu_) = (Uz_I(Neu_) - Uz_I(1))*Rate_I(Neu_)
-       QmpxUz_I(Ne4_) = (Uz_I(Ne4_) - Uz_I(1))*Rate_I(Ne4_)
+       QmpxUz_I(Ne2_) = (Uz_I(Ne2_) - Uz_I(1))*Rate_I(Ne2_)
 
        ! For SW or Ion
        Kxp_I = 0.5*U2_I(1)*Rate_I  + I2xp_I
@@ -973,22 +906,15 @@ contains
            call test_start(NameSub, DoTest, iBlock)
 
       Source_V = 0.0
-      do iFluid = Neu_, Ne4_
+      do iFluid = Neu_, Ne2_
          if(.not.UseSource_I(iFluid)) CYCLE
          call select_fluid(iFluid)
-         if (iFluid == iFluidProduced_C(i,j,k)) then
-            Source_V(iRho)    = sum(I0xp_I(Neu_:Ne4_))  - I0xp_I(iFluid)
-            Source_V(iRhoUx)  = sum(JxpUx_I(Neu_:Ne4_)) - JpxUx_I(iFluid)
-            Source_V(iRhoUy)  = sum(JxpUy_I(Neu_:Ne4_)) - JpxUy_I(iFluid)
-            Source_V(iRhoUz)  = sum(JxpUz_I(Neu_:Ne4_)) - JpxUz_I(iFluid)
-            Source_V(iEnergy) = sum(Kxp_I(Neu_:Ne4_))   - Kpx_I(iFluid)
-         else
-            Source_V(iRho)    = - I0px_I(iFluid)
-            Source_V(iRhoUx)  = - JpxUx_I(iFluid)
-            Source_V(iRhoUy)  = - JpxUy_I(iFluid)
-            Source_V(iRhoUz)  = - JpxUz_I(iFluid)
-            Source_V(iEnergy) = - Kpx_I(iFluid)
-         end if
+         ! The neutrals are destroyed by charge exchange
+         Source_V(iRho)    = - I0px_I(iFluid)
+         Source_V(iRhoUx)  = - JpxUx_I(iFluid)
+         Source_V(iRhoUy)  = - JpxUy_I(iFluid)
+         Source_V(iRhoUz)  = - JpxUz_I(iFluid)
+         Source_V(iEnergy) = - Kpx_I(iFluid)
 
          Source_V(iP) = GammaMinus1_I(iFluid)* ( Source_V(iEnergy) &
               - Ux_I(iFluid)*Source_V(iRhoUx) &
@@ -999,7 +925,7 @@ contains
 
       if(UseSource_I(Ion_))then
          ! Only consider fluids with source selected.
-         do iFluid = Neu_, Ne4_
+         do iFluid = Neu_, Ne2_
             if(.not.UseSource_I(iFluid)) CYCLE
             Source_V(RhoUx_) = Source_V(RhoUx_) + QmpxUx_I(iFluid)
             Source_V(RhoUy_) = Source_V(RhoUy_) + QmpxUy_I(iFluid)
@@ -1020,7 +946,6 @@ contains
 
          Source_V = Source_VC(:,i,j,k)
 
-         write(*,*) NameSub, ' iFluidProduced=', iFluidProduced_C(i,j,k)
          do iVar = 1, nVar + nFLuid
             write(*,*) ' Source(',NameVar_V(iVar),')=',Source_V(iVar)
          end do
@@ -1137,74 +1062,6 @@ contains
 
   end subroutine set_omega_parker_tilt
   !============================================================================
-  subroutine select_region(iBlock)
-
-    ! set the global variable iFluidProduced_C
-    ! to select which neutral fluid is produced in each cell of the block
-
-    integer, intent(in):: iBlock
-
-    integer :: i, j, k
-    real    :: InvRho, U2, p, Mach2, TempDim, U2Dim, B2, MachAlfven2
-    real    :: MachMagneto2
-
-    ! This subroutine is unnecessary when not using the 4 neutral fluids
-    logical :: DoTest
-    character(len=*), parameter:: NameSub = 'select_region'
-    !--------------------------------------------------------------------------
-    call test_start(NameSub, DoTest)
-
-    if(.not.UseNeutralFluid) call CON_stop(NameSub// &
-         ': no neutral fluids present')
-
-    ! Produce fluid3 at the inner boundary
-    do k = 1, nK; do j = 1, nJ; do i = 1, nI
-       if(r_GB(i,j,k,iBlock) < rPop3Limit) then
-          iFluidProduced_C(i,j,k) = Ne3_
-          iFluidProduced_C(i,j,k) = 0
-          CYCLE
-       end if
-
-       InvRho = 1.0/State_VGB(Rho_,i,j,k,iBlock)
-       p      = State_VGB(p_,i,j,k,iBlock)
-       U2     = sum(State_VGB(RhoUx_:RhoUz_,i,j,k,iBlock)**2)*InvRho**2
-       U2Dim  = U2*No2Io_V(UnitU_)**2
-
-       B2 = sum(State_VGB(Bx_:Bz_,i,j,k,iBlock)**2)
-       ! Square of Alfven Mach Number
-       MachAlfven2 = U2/(B2*InvRho + 1.E-30)
-       MachMagneto2 = U2/(1.E-10 + Gamma*p*InvRho + B2*InvRho)
-
-       ! Square of Mach number
-       Mach2 = U2/(Gamma*p*InvRho)
-
-       ! Temperature in Kelvin
-       TempDim = InvRho*p*No2Si_V(UnitTemperature_)
-
-       ! Apply full source except near the boundaries between regions
-       if (MachPop4Limit**2 < Mach2 .and. uPop1LimitDim**2 > U2Dim) then
-          ! Outside the bow shock
-          iFluidProduced_C(i,j,k) = Ne4_
-       elseif( TempPop1LimitDim > TempDim .and. uPop1LimitDim**2 > U2Dim)then
-          ! Outside the heliopause
-          iFluidProduced_C(i,j,k) = Neu_
-       elseif( MachPop2Limit**2 > Mach2 )then
-          ! Heliosheath
-          iFluidProduced_C(i,j,k) = Ne2_
-       elseif( Mach2 > MachPop3Limit**2 )then
-          ! Inside termination shock
-          iFluidProduced_C(i,j,k) = Ne3_
-       else
-          ! No neutrals are produced in this region (but they are destroyed)
-          iFluidProduced_C(i,j,k) = 0
-       end if
-       iFluidProduced_C(i,j,k) = 0
-
-    end do; end do; end do
-    call test_stop(NameSub, DoTest)
-
-  end subroutine select_region
-  !============================================================================
   subroutine user_update_states(iBlock)
 
     use ModGeometry, ONLY: TypeGeometry
@@ -1235,10 +1092,9 @@ contains
   !============================================================================
   subroutine user_update_states_sph(iBlock)
 
-    use ModUpdateState, ONLY: update_state_normal
+    use ModUpdateState, ONLY: update_state_normal, DtFactorStage
     use ModAdvance, ONLY: StateOld_VGB, State_VGB, &
          Flux_VXI, Flux_VYI, Flux_VZI, Source_VC, DtMax_CB
-    use ModMain, ONLY: Cfl, nStage, iStage
     use ModEnergy, ONLY: energy_to_pressure, pressure_to_energy
     use BATL_lib, ONLY: CellVolume_GB, CoordMin_DB, CellSize_DB, &
          IsLogRadius
@@ -1246,7 +1102,7 @@ contains
 
     integer,intent(in):: iBlock
     integer:: i, j, k, iVar, iVarFlux, iFluid
-    real:: DtFactor, DtLocal, InvVolume
+    real:: DtLocal, InvVolume
     real:: rCell_I(nI), rFace_I(nI+1), FactorL, FactorR
     real:: UpdateFlux
     logical:: DoTest, DoTestCell
@@ -1259,8 +1115,6 @@ contains
        write(*,*)NameSub,': State_VGB(iVar) initial value: ', &
          State_VGB(iVarTest,iTest,jTest,kTest,iBlockTest)
     end if
-
-    DtFactor = (Cfl*iStage)/nStage
 
     ! Precalculate radial distances of cell centers and faces.
     do i = 1, nI
@@ -1298,7 +1152,7 @@ contains
     ! grid and cylindrical (neutrals) grid.
     do k = 1,nK; do j = 1,nJ; do i = 1,nI
 
-       DtLocal = DtFactor*DtMax_CB(i,j,k,iBlock)
+       DtLocal = DtFactorStage*DtMax_CB(i,j,k,iBlock)
        InvVolume = 1/CellVolume_GB(i,j,k,iBlock)
 
        ! Ratios of face area to cell volumes at r1, r2 of cell
@@ -1306,62 +1160,54 @@ contains
        FactorR = rCell_I(i)/rFace_I(i+1)
 
        ! Correct fluxes for neutral populations.
-       do iVar = NeuRho_, Ne4P_
-          if(iVar >= Ne2Rho_ .and. iVar <= Ne3P_)then
-             CYCLE ! ignore Ne2 and Ne3; not used for MSWIM2D
-          else
-             ! Change from pressure var to energy var, if necessary.
-             iVarFlux = iVar
-             if(DoConserveNeutrals .and. iVar == NeuP_) iVarFlux = NeuEnergy_
-             if(DoConserveNeutrals .and. iVar == Ne4P_) iVarFlux = Ne4Energy_
+       do iVar = NeuRho_, Ne2P_
+          ! Change from pressure var to energy var, if necessary.
+          iVarFlux = iVar
+          if(DoConserveNeutrals .and. iVar == NeuP_) iVarFlux = NeuEnergy_
+          if(DoConserveNeutrals .and. iVar == Ne2P_) iVarFlux = Ne2Energy_
 
-             if(DoTest .and. iVar == iVarTest .and. i == iTest .and. &
-                  j == jTest .and. k == kTest) &
-                  write(*,*)NameSub, &
-                  ': State_VGB(iVar) before flux subtraction: ', &
-                  State_VGB(iVarTest,iTest,jTest,kTest,iBlockTest)
+          if(DoTest .and. iVar == iVarTest .and. i == iTest .and. &
+               j == jTest .and. k == kTest) &
+               write(*,*)NameSub, &
+               ': State_VGB(iVar) before flux subtraction: ', &
+               State_VGB(iVarTest,iTest,jTest,kTest,iBlockTest)
 
-             ! Remove flux added by update_state_normal
-             State_VGB(iVar,i,j,k,iBlock) = &
-                  State_VGB(iVar,i,j,k,iBlock) - &
-                  DtLocal * InvVolume * &
-                  ( Flux_VXI(iVarFlux,i,j,k,1) - Flux_VXI(iVarFlux,i+1,j,k,1) &
-                  + Flux_VYI(iVarFlux,i,j,k,1) - Flux_VYI(iVarFlux,i,j+1,k,1) &
-                  + Flux_VZI(iVarFlux,i,j,k,1) - Flux_VZI(iVarFlux,i,j,k+1,1))
+          ! Remove flux added by update_state_normal
+          State_VGB(iVar,i,j,k,iBlock) = &
+               State_VGB(iVar,i,j,k,iBlock) - &
+               DtLocal * InvVolume * &
+               ( Flux_VXI(iVarFlux,i,j,k,1) - Flux_VXI(iVarFlux,i+1,j,k,1) &
+               + Flux_VYI(iVarFlux,i,j,k,1) - Flux_VYI(iVarFlux,i,j+1,k,1) &
+               + Flux_VZI(iVarFlux,i,j,k,1) - Flux_VZI(iVarFlux,i,j,k+1,1))
 
-             if(DoTest .and. iVar == iVarTest .and. i == iTest .and. &
-                  j == jTest .and. k == kTest) &
-                  write(*,*)NameSub, &
-                  ': State_VGB(iVar) after flux subtraction: ', &
-                  State_VGB(iVarTest,iTest,jTest,kTest,iBlockTest)
+          if(DoTest .and. iVar == iVarTest .and. i == iTest .and. &
+               j == jTest .and. k == kTest) &
+               write(*,*)NameSub, &
+               ': State_VGB(iVar) after flux subtraction: ', &
+               State_VGB(iVarTest,iTest,jTest,kTest,iBlockTest)
 
-             ! No Z flux for Pop I and Pop IV (horizontal flow)
-             ! The X flux is modified to compensate for the latitude width
-             UpdateFlux = DtLocal * InvVolume * &
-                  ( FactorL*Flux_VXI(iVarFlux,i,j,k,1) &
-                  - FactorR*Flux_VXI(iVarFlux,i+1,j,k,1) &
-                  + Flux_VYI(iVarFlux,i,j,k,1) - Flux_VYI(iVarFlux,i,j+1,k,1) )
+          ! No Z flux for the neutrals (horizontal flow)
+          ! The X flux is modified to compensate for the latitude width
+          UpdateFlux = DtLocal * InvVolume * &
+               ( FactorL*Flux_VXI(iVarFlux,i,j,k,1) &
+               - FactorR*Flux_VXI(iVarFlux,i+1,j,k,1) &
+               + Flux_VYI(iVarFlux,i,j,k,1) - Flux_VYI(iVarFlux,i,j+1,k,1) )
 
-             if(DoTest .and. iVar == iVarTest .and. i == iTest .and. &
-                  j == jTest .and. k == kTest)write(*,*)NameSub, &
-                  ': Flux Update: ', UpdateFlux
+          if(DoTest .and. iVar == iVarTest .and. i == iTest .and. &
+               j == jTest .and. k == kTest)write(*,*)NameSub, &
+               ': Flux Update: ', UpdateFlux
 
-             ! Add updated flux back to state.
-             State_VGB(iVar,i,j,k,iBlock) = State_VGB(iVar,i,j,k,iBlock) + &
-                  UpdateFlux
+          ! Add updated flux back to state.
+          State_VGB(iVar,i,j,k,iBlock) = State_VGB(iVar,i,j,k,iBlock) + &
+               UpdateFlux
 
-             if(DoTest .and. iVar == iVarTest .and. i == iTest .and. &
-                  j == jTest .and. k == kTest) &
-                  write(*,*)NameSub, &
-                  ': State_VGB(iVar) after flux addition: ', &
-                  State_VGB(iVarTest,iTest,jTest,kTest,iBlockTest)
+          if(DoTest .and. iVar == iVarTest .and. i == iTest .and. &
+               j == jTest .and. k == kTest) &
+               write(*,*)NameSub, &
+               ': State_VGB(iVar) after flux addition: ', &
+               State_VGB(iVarTest,iTest,jTest,kTest,iBlockTest)
 
-          end if
-       end do ! iVar(Neu_:Ne4P_)
-
-       ! Return Ne2 and Ne3 to previous states (freeze neutrals).
-       State_VGB(Ne2Rho_:Ne3P_,i,j,k,iBlock) = &
-            StateOld_VGB(Ne2Rho_:Ne3P_,i,j,k,iBlock)
+       end do ! iVar
 
     end do; end do; end do ! i,j,k
 
@@ -1380,22 +1226,17 @@ contains
   subroutine user_update_states_cyl(iBlock)
 
     use ModUpdateState, ONLY: update_state_normal
-    use ModAdvance, ONLY: StateOld_VGB, State_VGB, &
-         Flux_VXI, Flux_VYI, Flux_VZI, Source_VC, DtMax_CB
-    use ModMain, ONLY: Cfl, nStage, iStage
-    use ModEnergy, ONLY: energy_to_pressure, pressure_to_energy
+    use ModAdvance, ONLY: State_VGB, Flux_VXI, Flux_VZI, Source_VC
     use BATL_lib, ONLY: CellVolume_GB, CoordMin_DB, CellSize_DB, &
          IsLogRadius
-    use ModMultiFluid, ONLY: DoConserveNeutrals
 
     integer,intent(in):: iBlock
-    integer:: i, j, k, iVar, iVarFlux, iFluid
-    real:: RhoInv, r2Inv
+    integer:: i, j, k, iVar
+    real:: RhoInv, r2Inv, DivBExtra
     real:: Xy_D(2)
-    real:: DtFactor, DtLocal, InvVolume
+    real:: InvVolume
     real:: rCell_I(nI), rFace_I(nI+1), FactorL, FactorR
-    real:: UpdateFlux
-    logical:: DoTest, DoTestCell
+    logical:: DoTest
 
     character(len=*), parameter:: NameSub = 'user_update_states_cyl'
     !--------------------------------------------------------------------------
@@ -1406,11 +1247,21 @@ contains
             State_VGB(iVarTest,iTest,jTest,kTest,iBlockTest)
     end if
 
-    DtFactor = (Cfl*iStage)/nStage
-
     if(DoTest)write(*,*)NameSub, &
          ': Source_VC(iVar) before geometric correction: ', &
          Source_VC(iVarTest,iTest,jTest,kTest)
+
+    ! Precalculate radial distances of cell centers and faces.
+    do i = 1, nI
+       rCell_I(i) = CoordMin_DB(1,iBlock) + (i-0.5)*CellSize_DB(1,iBlock)
+    end do
+    do i = 1, nI+1
+       rFace_I(i) = CoordMin_DB(1,iBlock) + (i-1)*CellSize_DB(1,iBlock)
+    end do
+    if(IsLogRadius)then
+       rCell_I = exp(rCell_I)
+       rFace_I = exp(rFace_I)
+    end if
 
     ! Account for geometric differences between spherical (ion)
     ! grid and cylindrical (neutrals) grid.
@@ -1461,6 +1312,36 @@ contains
             * State_VGB(RhoUz_,i,j,k,iBlock)) &
             * RhoInv * r2Inv
 
+       ! The 8-wave source terms are calculated with div B on the
+       ! cylindrical grid. The spherical div B has an extra Br/r term:
+       ! Source[m] = -B*Br/r, Source[B] = -u*Br/r, Source[e] = -u.B*Br/r
+       ! Without this the radial field, which is proportional to 1/r^2,
+       ! is not divergence free and the pressure becomes negative.
+       DivBExtra = sum(Xy_D*State_VGB(Bx_:By_,i,j,k,iBlock))*r2Inv
+       Source_VC(RhoUx_:RhoUz_,i,j,k) = Source_VC(RhoUx_:RhoUz_,i,j,k) &
+            - State_VGB(Bx_:Bz_,i,j,k,iBlock)*DivBExtra
+       Source_VC(Bx_:Bz_,i,j,k) = Source_VC(Bx_:Bz_,i,j,k) &
+            - State_VGB(RhoUx_:RhoUz_,i,j,k,iBlock)*RhoInv*DivBExtra
+       Source_VC(Energy_,i,j,k) = Source_VC(Energy_,i,j,k) &
+            - sum(State_VGB(Bx_:Bz_,i,j,k,iBlock) &
+            *State_VGB(RhoUx_:RhoUz_,i,j,k,iBlock))*RhoInv*DivBExtra
+
+       ! The radial fluxes are weighted with the spherical face areas
+       ! instead of the cylindrical ones and there is no flux in the
+       ! Z direction (it is accounted for by the source terms above).
+       ! The corrections are added as source terms, so the normal update
+       ! applies them to the pressure or the energy as needed.
+       InvVolume = 1/CellVolume_GB(i,j,k,iBlock)
+       FactorL = rFace_I(i)/rCell_I(i) - 1
+       FactorR = rFace_I(i+1)/rCell_I(i) - 1
+       do iVar = Rho_, Energy_
+          ! Only the ion fluid is corrected
+          if(iVar > P_ .and. iVar < Energy_) CYCLE
+          Source_VC(iVar,i,j,k) = Source_VC(iVar,i,j,k) + InvVolume* &
+               ( FactorL*Flux_VXI(iVar,i,j,k,1) &
+               - FactorR*Flux_VXI(iVar,i+1,j,k,1) &
+               - Flux_VZI(iVar,i,j,k,1) + Flux_VZI(iVar,i,j,k+1,1))
+       end do
     end do; end do; end do ! i,j,k
 
     if(DoTest)write(*,*)NameSub,': Source_VC(iVar) after flux correction: ',&
@@ -1476,60 +1357,7 @@ contains
             State_VGB(iVarTest,iTest,jTest,kTest,iBlockTest)
     end if
 
-    ! Precalculate radial distances of cell centers and faces.
-    do i = 1, nI
-       rCell_I(i) = CoordMin_DB(1,iBlock) + (i-0.5)*CellSize_DB(1,iBlock)
-    end do
-    do i = 1, nI+1
-       rFace_I(i) = CoordMin_DB(1,iBlock) + (i-1)*CellSize_DB(1,iBlock)
-    end do
-    if(IsLogRadius)then
-       rCell_I = exp(rCell_I)
-       rFace_I = exp(rFace_I)
-    end if
-
-    ! Account for geometric differences between spherical (ion)
-    ! grid and cylindrical (neutrals) grid.
-    do k = 1,nK; do j = 1,nJ; do i = 1,nI
-       DtLocal = DtFactor*DtMax_CB(i,j,k,iBlock)
-       InvVolume = 1/CellVolume_GB(i,j,k,iBlock)
-
-       ! Ratios of face area to cell volumes at r1, r2 of cell
-       FactorL = rFace_I(i)/rCell_I(i)
-       FactorR = rFace_I(i+1)/rCell_I(i)
-
-       ! Correct fluxes for ion population.
-       do iVar = Rho_, P_
-          ! Change from pressure var to energy var, if necessary.
-          iVarFlux = iVar
-
-          ! Remove flux added by update_state_normal
-          State_VGB(iVar,i,j,k,iBlock) = &
-               State_VGB(iVar,i,j,k,iBlock) - &
-               DtLocal * InvVolume * &
-               ( Flux_VXI(iVarFlux,i,j,k,1) - Flux_VXI(iVarFlux,i+1,j,k,1) &
-               + Flux_VYI(iVarFlux,i,j,k,1) - Flux_VYI(iVarFlux,i,j+1,k,1) &
-               + Flux_VZI(iVarFlux,i,j,k,1) - Flux_VZI(iVarFlux,i,j,k+1,1))
-
-          ! Z flux is accounted for by the source terms above.
-          ! The X flux is modified to compensate for the latitude width
-          ! The Y flux actually stays the same.
-          UpdateFlux = DtLocal * InvVolume * &
-               ( FactorL*Flux_VXI(iVarFlux,i,j,k,1) &
-               - FactorR*Flux_VXI(iVarFlux,i+1,j,k,1) &
-               + Flux_VYI(iVarFlux,i,j,k,1) - Flux_VYI(iVarFlux,i,j+1,k,1) )
-
-          ! Add updated flux back to state.
-          State_VGB(iVar,i,j,k,iBlock) = State_VGB(iVar,i,j,k,iBlock) + &
-               UpdateFlux
-       end do
-    end do; end do; end do
-
-    ! Set Ne2 and Ne3 back to previous state.
-    State_VGB(Ne2Rho_:Ne3P_,:,:,:,iBlock) = &
-         StateOld_VGB(Ne2Rho_:Ne3P_,:,:,:,iBlock)
-
-    if(DoTest)write(*,*)NameSub,': State_VGB(iVar) after face correction', &
+    if(DoTest)write(*,*)NameSub,': State_VGB(iVar) final value: ', &
          State_VGB(iVarTest,iTest,jTest,kTest,iBlockTest)
 
     call test_stop(NameSub, DoTest)
@@ -1538,10 +1366,19 @@ contains
   !============================================================================
   subroutine user_init_session
 
+    use ModMain, ONLY: UseDivbSource
+    use ModGeometry, ONLY: TypeGeometry
+
     logical :: DoTest
     character(len=*), parameter:: NameSub = 'user_init_session'
     !--------------------------------------------------------------------------
     call test_start(NameSub, DoTest)
+
+    ! The div B on the cylindrical grid is corrected to the spherical
+    ! one in the 8-wave source terms only, see user_update_states_cyl
+    if(.not.UseDivbSource .and. (TypeGeometry == "cylindrical_lnr" .or. &
+         TypeGeometry == "cylindrical")) call stop_mpi(NameSub// &
+         ': the cylindrical grid requires the 8-wave scheme')
 
     VliswRho = VliswRhoDim*Io2No_V(UnitRho_)
     VliswP   = 2.*VliswTDim*Io2No_V(UnitTemperature_)*VliswRho
@@ -1580,13 +1417,13 @@ contains
        UzNeutralsISW = UzNeuWindDim*Io2No_V(UnitU_)
        MassNeutral   = MassNeutralDim*cProtonMass
 
-       RhoNe4 = RhoNe4Dim*Io2No_V(UnitRho_)
-       UxNe4  = UxNe4Dim*Io2No_V(UnitU_)
-       UyNe4  = UyNe4Dim*Io2No_V(UnitU_)
-       UzNe4  = UzNe4Dim*Io2No_V(UnitU_)
-       PNe4   = pNe4Dim*Io2No_V(UnitP_)
+       RhoNe2 = RhoNe2Dim*Io2No_V(UnitRho_)
+       UxNe2  = UxNe2Dim*Io2No_V(UnitU_)
+       UyNe2  = UyNe2Dim*Io2No_V(UnitU_)
+       UzNe2  = UzNe2Dim*Io2No_V(UnitU_)
+       PNe2   = pNe2Dim*Io2No_V(UnitP_)
 
-       if(DoTest)write(*,*)" ",NameSub,": RhoNe4 = ",RhoNe4
+       if(DoTest)write(*,*)" ",NameSub,": RhoNe2 = ",RhoNe2
 
     endif
 

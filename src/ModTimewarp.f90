@@ -6,7 +6,9 @@ module ModTimewarp
 
   use ModAdvance, ONLY: StateOld_VGB, StateOld_VG, State_VGB, nFlux
   use ModGeometry, ONLY: r_GB
-  use ModVarIndexes, ONLY: nVar, nIonFluid, nFluid
+  use ModVarIndexes, ONLY: nVar, nIonFluid, nFluid, Rho_, RhoUx_, RhoUz_, &
+       Bx_, Bz_, Energy_
+  use ModMain, ONLY: UseB, UseDivbSource
   use ModMultiFluid, ONLY: iRho_I, iRhoUx_I, iRhoUz_I, iUx_I, iUz_I, iP_I
   use ModConservative, ONLY: is_conserv
   use ModEnergy, ONLY: energy_i, pressure_i
@@ -101,21 +103,39 @@ contains
        if(.not.Used_GB(i,j,k,iBlock)) CYCLE
        call state_to_warp_cell( &
             nVar, StateOld_VGB(:,i,j,k,iBlock), i, j, k, iBlock)
+       ! StateOld_VG is the original old state
        if(.not.DoStateOldOnly) call state_to_warp_cell( &
-            nVar, State_VGB(:,i,j,k,iBlock), i, j, k, iBlock)
+            nVar, State_VGB(:,i,j,k,iBlock), i, j, k, iBlock, &
+            StateOld_VG(:,i,j,k))
     end do; end do; end do
 
   end subroutine state_to_warp
   !============================================================================
-  subroutine state_to_warp_cell(nVarState, State_V, i, j, k, iBlock)
+  subroutine state_to_warp_cell(nVarState, State_V, i, j, k, iBlock, &
+       StateOld_V)
 
     ! Convert state into warp variable for pressure and/or energy.
     ! When nVarState = nFlux, convert both, when nVarState = nVar,
     ! then convert either pressures or energies.
+    !
+    ! If StateOld_V is present, correct for the 8-wave source terms
+    ! -div(B)*(0, B, u, u.B), where div(B) should be taken at a fixed time t.
+    ! In the warped time t' = t - r/uWarp the divergence is
+    ! div(B) = div'(B) - (dBr/dt')/uWarp. The source terms are calculated
+    ! with div'(B), so the remaining part is moved to the left hand side,
+    ! which changes the warp variable to
+    !
+    !    State_V - (F_r + (0, B, u, u.B)*(Br - BrOld))/uWarp
+    !
+    ! where (0, B, u, u.B) is averaged for the old and new states.
+    ! Without this correction Br propagates with the wrong speed.
 
     integer, intent(in):: nVarState
     real, intent(inout):: State_V(nVarState)
     integer, intent(in):: i, j, k, iBlock
+    real, intent(in), optional:: StateOld_V(nVar)
+
+    real:: uOld_D(3), dBn
 
     integer:: iFluid
     real:: InvRho, Prim_V(nVar), Flux_V(nFlux)
@@ -150,6 +170,19 @@ contains
     end if
     ! Get the flux in the warp direction
     call get_physical_flux(Prim_V, StateCons_V, Flux_V, Un_I, En)
+
+    if(present(StateOld_V) .and. UseB .and. UseDivbSource)then
+       ! Change of the field in the warp direction
+       dBn = sum(Normal_D*(Prim_V(Bx_:Bz_) - StateOld_V(Bx_:Bz_)))
+       uOld_D = StateOld_V(RhoUx_:RhoUz_)/StateOld_V(Rho_)
+       Flux_V(RhoUx_:RhoUz_) = Flux_V(RhoUx_:RhoUz_) &
+            + 0.5*dBn*(Prim_V(Bx_:Bz_) + StateOld_V(Bx_:Bz_))
+       Flux_V(Bx_:Bz_) = Flux_V(Bx_:Bz_) &
+            + 0.5*dBn*(Prim_V(RhoUx_:RhoUz_) + uOld_D)
+       Flux_V(Energy_) = Flux_V(Energy_) + 0.5*dBn* &
+            ( sum(Prim_V(RhoUx_:RhoUz_)*Prim_V(Bx_:Bz_)) &
+            + sum(uOld_D*StateOld_V(Bx_:Bz_)))
+    end if
 
     ! Recover Normal_D ??
     Normal_D = NormalOld_D
@@ -215,7 +248,8 @@ contains
       do iIter = 1, MaxIteration
          ! Convert StateIter_V to WarpIter_V = StateIter_V - F_r/uWarp
          WarpIter_V = StateIter_V
-         call state_to_warp_cell(nVar, WarpIter_V, i, j, k, iBlock)
+         call state_to_warp_cell(nVar, WarpIter_V, i, j, k, iBlock, &
+              StateOld_VG(:,i,j,k))
 
          ! Check if we reached the desired accuracy
          if(all(abs(Warp_V - WarpIter_V) <= &
@@ -283,7 +317,8 @@ contains
          StateEps_V(iVar) = StateEps_V(iVar) + Eps
          ! Calculate perturbed warped variable
          WarpEps_V = StateEps_V
-         call state_to_warp_cell(nVar, WarpEps_V, i, j, k, iBlock)
+         call state_to_warp_cell(nVar, WarpEps_V, i, j, k, iBlock, &
+              StateOld_VG(:,i,j,k))
          ! Calculate derivative
          Jac_VV(:,iVar) = (WarpEps_V - Warp_V)/Eps
       end do
