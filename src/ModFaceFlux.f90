@@ -167,12 +167,13 @@ module ModFaceFlux
 
   ! Variables for rotated coordinate system (n is normal to face)
   real :: NormalWarp = 0.0  ! normal vector projected to the warp direction
+  real :: WarpDir_D(3) = 0.0 ! unit vector in the warp direction
   real :: NormalX = 1.0, NormalY = 0.0, NormalZ = 0.0
   real :: Tangent1_D(3), Tangent2_D(3)
   real :: B0n, B0t1, B0t2
   real :: UnL, Ut1L, Ut2L, B1nL, B1t1L, B1t2L
   real :: UnR, Ut1R, Ut2R, B1nR, B1t1R, B1t2R
-  !$omp threadprivate( NormalX, NormalY, NormalZ, NormalWarp )
+  !$omp threadprivate( NormalX, NormalY, NormalZ, NormalWarp, WarpDir_D )
   !$omp threadprivate( Tangent1_D, Tangent2_D )
   !$omp threadprivate( B0n, B0t1, B0t2 )
   !$omp threadprivate( UnL, Ut1L, Ut2L, B1nL, B1t1L, B1t2L )
@@ -1169,9 +1170,12 @@ contains
        ! Calculate the Warp component of the normal vector
        if(iDimWarp == 0)then
           ! Radial component of the normal vector
-          NormalWarp = abs(sum(Normal_D*XyzFace_D))/rFace
+          WarpDir_D = XyzFace_D/rFace
+          NormalWarp = abs(sum(Normal_D*WarpDir_D))
        else
           ! X, Y or Z component of the normal vector
+          WarpDir_D = 0.0
+          WarpDir_D(iDimWarp) = 1.0
           NormalWarp = abs(Normal_D(iDimWarp))
        end if
     end if
@@ -1184,7 +1188,7 @@ contains
          DoUpdate_V, LogAlfven_, FaceUx_, FaceUz_
     use ModCharacteristicMhd, ONLY: get_dissipation_flux_mhd
     use ModCoordTransform, ONLY: cross_product
-    use ModMain, ONLY: UseHyperbolicDivb, SpeedHyp, UseDtFixed
+    use ModMain, ONLY: UseHyperbolicDivb, SpeedHyp, UseDtFixed, UseDivbSource
     use ModPhysics, ONLY: UnitTemperature_, UnitN_, Si2No_V, cLight
     use BATL_size, ONLY: MinI, MaxI, MinJ, MaxJ, MinK, MaxK
     use ModMultiFluid, ONLY: UseMultiIon, NeutralFirst_, ChargeIon_I, &
@@ -1199,7 +1203,7 @@ contains
 
     real :: State_V(nVar)
     real :: Cmax
-    real :: DiffBn_D(3), DiffE
+    real :: DiffBn_D(3), DiffE, DiffBnWarp
     real :: EnLeft, EnRight, Jx, Jy, Jz
     real :: uLeft_D(3), uRight_D(3)
     real :: B0_D(3), dB0_D(3), Current_D(3), FullB_D(3)
@@ -1469,6 +1473,15 @@ contains
        end if
 
        if(.not.UseRS7)then
+          if(UseTimeWarp .and. UseDivbSource)then
+             ! The 8-wave correction in state_to_warp_cell changes the warp
+             ! variables by -(0, B, u, u.B)*Br/uWarp, so the jump changes too.
+             ! Without this the diffusion of Bn is too large and unstable.
+             DiffBnWarp = sum(DiffBn_D*WarpDir_D)/uWarp
+             DiffBn_D = DiffBn_D - State_V(Ux_:Uz_)*DiffBnWarp
+             DiffE = DiffE &
+                  - sum(State_V(Ux_:Uz_)*State_V(Bx_:Bz_))*DiffBnWarp
+          end if
           ! Linde's idea: use Lax-Friedrichs flux for Bn
           Flux_V(Bx_:Bz_) = Flux_V(Bx_:Bz_) - Cmax*DiffBn_D
 

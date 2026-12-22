@@ -253,7 +253,7 @@ contains
 
          ! Check if we reached the desired accuracy
          if(all(abs(Warp_V - WarpIter_V) <= &
-              Tolerance*(abs(Warp_V) + abs(WarpIter_V)))) EXIT
+              Tolerance*(abs(Warp_V) + abs(WarpIter_V) + EpsAbs))) EXIT
 
          ! Get dW/dU matrix
          if(modulo(iIter - 1, DnJacobian) == 0)then
