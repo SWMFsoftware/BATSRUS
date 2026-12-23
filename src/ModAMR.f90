@@ -380,11 +380,15 @@ contains
     ! consider updating DtMax_B in sync_cpu_gpu in future
     !$acc update device(DtMax_B)
 
-    if(UseHighResChange .and. UseLowOrder)then
-       ! Set the low order criteria on the new grid from second order
-       ! accurate ghost cells before the high order message passing
+    if(UseHighResChange)then
+       ! Fill in the ghost cells of the new grid with second order accuracy
+       ! before the high order message passing. The high order resolution
+       ! change needs the edge and corner ghost cells outside the domain,
+       ! which the cell boundary conditions copy from the ghost cells
+       ! inside the domain. The low order criteria are also set from
+       ! the second order accurate ghost cells.
        call exchange_messages(UseOrder2In=.true.)
-       call set_low_order_face
+       if(UseLowOrder) call set_low_order_face
     end if
 
     ! redo message passing

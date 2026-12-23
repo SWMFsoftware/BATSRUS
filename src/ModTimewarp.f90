@@ -12,7 +12,7 @@ module ModTimewarp
   use ModMultiFluid, ONLY: iRho_I, iRhoUx_I, iRhoUz_I, iUx_I, iUz_I, iP_I
   use ModConservative, ONLY: is_conserv
   use ModEnergy, ONLY: energy_i, pressure_i
-  use ModPhysics, ONLY: Io2No_V, UnitU_
+  use ModPhysics, ONLY: Io2No_V, UnitU_, GammaMinus1_I
   use ModPhysicalFLux, ONLY: Normal_D, get_physical_flux
   use ModBatsrusUtility, ONLY: stop_mpi, error_report
   use BATL_lib, ONLY: Xyz_DGB, nI, nJ, nK, test_start, test_stop
@@ -184,6 +184,20 @@ contains
             + sum(uOld_D*StateOld_V(Bx_:Bz_)))
     end if
 
+    if(present(StateOld_V) .and. nVarState == nVar)then
+       ! The -(Gamma-1)*p*div(u) source term of the non-conservative
+       ! pressure equation contains -(dUr/dt')/uWarp
+       do iFluid = 1, nFluid
+          if(is_conserv(i, j, k, iBlock, iFluid)) CYCLE
+          Flux_V(iP_I(iFluid)) = Flux_V(iP_I(iFluid)) &
+               + GammaMinus1_I(iFluid)*0.5* &
+               (Prim_V(iP_I(iFluid)) + StateOld_V(iP_I(iFluid))) &
+               *sum(Normal_D*(Prim_V(iUx_I(iFluid):iUz_I(iFluid)) &
+               - StateOld_V(iRhoUx_I(iFluid):iRhoUz_I(iFluid)) &
+               /StateOld_V(iRho_I(iFluid))))
+       end do
+    end if
+
     ! Recover Normal_D ??
     Normal_D = NormalOld_D
 
@@ -253,7 +267,7 @@ contains
 
          ! Check if we reached the desired accuracy
          if(all(abs(Warp_V - WarpIter_V) <= &
-              Tolerance*(abs(Warp_V) + abs(WarpIter_V)))) EXIT
+              Tolerance*(abs(Warp_V) + abs(WarpIter_V) + EpsAbs))) EXIT
 
          ! Get dW/dU matrix
          if(modulo(iIter - 1, DnJacobian) == 0)then

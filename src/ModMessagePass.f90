@@ -26,7 +26,7 @@ contains
   !============================================================================
   subroutine exchange_messages(DoResChangeOnlyIn, UseOrder2In, UseBufferIn)
 
-    use ModCellBoundary, ONLY: set_cell_boundary, set_edge_corner_ghost
+    use ModCellBoundary, ONLY: set_cell_boundary
     use ModBoundaryGeometry, ONLY: fix_boundary_ghost_cells
     use ModMain, ONLY: &
          IsTimeLoop, UseConstrainB, iNewDecomposition, &
@@ -138,8 +138,6 @@ contains
              if (IsBoundary_B(iBlock) .and. &
                   (nOrderProlong==2 .or. UseHighResChangeNow)) then
                 call set_cell_boundary(nG, iBlock, &
-                     nVar, State_VGB(:,:,:,:,iBlock))
-                if(UseHighResChangeNow)call set_edge_corner_ghost(nG, iBlock, &
                      nVar, State_VGB(:,:,:,:,iBlock))
              endif
           end do

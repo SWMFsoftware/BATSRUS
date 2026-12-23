@@ -230,7 +230,7 @@ contains
       use ModIO, ONLY: IsRestart, DoRestartBface
       use ModRestartFile, ONLY: read_restart_files
       use ModMessagePass, ONLY: exchange_messages
-      use ModMain, ONLY: UseB0, iSignRotationIC
+      use ModMain, ONLY: UseB0, iSignRotationIC, nOrder, UseHighResChange
       use ModAdvance, ONLY: State_VGB
       use ModBuffer, ONLY: DoRestartBuffer
       use ModB0, ONLY: set_b0_reschange, B0_DGB
@@ -358,6 +358,14 @@ contains
 
       call sync_cpu_gpu('change on CPU', NameSub, State_VGB, B0_DGB)
       call sync_cpu_gpu('update on GPU', NameSub, State_VGB, B0_DGB)
+
+      if(IsRestart .and. nOrder == 5 .and. UseHighResChange)then
+         ! The restart files do not contain the ghost cells. The high order
+         ! resolution change needs the edge and corner ghost cells outside
+         ! the domain, which the cell boundary conditions copy from the
+         ! ghost cells inside the domain. Fill in these first.
+         call exchange_messages(UseOrder2In=.true.)
+      end if
 
       if(DoRestartBuffer)then
          ! Apply the state on the buffer grid to fill in cells
