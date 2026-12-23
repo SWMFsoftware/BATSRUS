@@ -1810,13 +1810,15 @@ contains
   !============================================================================
   subroutine user_get_b0(x, y, z, B0_D)
 
-    use ModCoordTransform, ONLY: rlonlat_to_xyz
+    use ModCoordTransform, ONLY: rlonlat_to_xyz, rot_matrix_z
     use ModGeometry, ONLY: RadiusMin
+    use ModNumConst, ONLY: cPi
     use ModMain, ONLY: tSimulation, UseUserB0
     use EEE_ModGetB0, ONLY: EEE_get_B0
     use EEE_ModCommonVariables, ONLY: UseTD
     use ModPhysics, ONLY: Si2No_V, UnitB_
-    use BATL_lib, ONLY: IsRzGeometry, z_
+    use BATL_lib, ONLY: IsRzGeometry, z_, IsCartesianGrid, IsPeriodic_D, &
+         DomainSize_D, Phi_
 
     real, intent(in) :: x, y, z
     real, intent(inout):: B0_D(3)
@@ -1825,6 +1827,11 @@ contains
 
     logical, save :: DoFirst = .true.
     real, save :: XyzCenter_D(3), Dipole_D(3)
+
+    ! Number of extra dipoles on both sides for a wedge periodic in longitude
+    integer, save:: nImage = 0
+    integer:: iImage
+    real:: Rot_DD(3,3)
 
     character(len=*), parameter:: NameSub = 'user_get_b0'
     !--------------------------------------------------------------------------
@@ -1859,19 +1866,29 @@ contains
 
        ! Compute dipole moment of the intrinsic magnetic field B0.
        Dipole_D = UserDipoleStrength * UserDipoleAxis_D
+
+       ! Repeat the dipole so that B0 is periodic on a wedge
+       if(.not.IsCartesianGrid .and. IsPeriodic_D(Phi_)) &
+            nImage = int(cPi/DomainSize_D(Phi_))
     end if
 
-    ! Normalize with depth
-    Xyz_D = ([x, y, z] - XyzCenter_D)/UserDipoleDepth
+    do iImage = -nImage, nImage
+       ! Rotate the position around the Z axis by multiples of the wedge
+       Rot_DD = rot_matrix_z(iImage*DomainSize_D(Phi_))
 
-    ! Determine radial distance and powers of it
-    rInv  = 1.0/sqrt(sum(Xyz_D**2))
-    r2Inv = rInv**2
-    r3Inv = rInv*r2Inv
+       ! Normalize with depth
+       Xyz_D = (matmul(Rot_DD, [x, y, z]) - XyzCenter_D)/UserDipoleDepth
 
-    Dp = 3*sum(Dipole_D*Xyz_D)*r2Inv
+       ! Determine radial distance and powers of it
+       rInv  = 1.0/sqrt(sum(Xyz_D**2))
+       r2Inv = rInv**2
+       r3Inv = rInv*r2Inv
 
-    B0_D = B0_D + (Dp*Xyz_D - Dipole_D) * r3Inv
+       Dp = 3*sum(Dipole_D*Xyz_D)*r2Inv
+
+       ! Rotate the field back
+       B0_D = B0_D + matmul((Dp*Xyz_D - Dipole_D)*r3Inv, Rot_DD)
+    end do
 
   end subroutine user_get_b0
   !============================================================================
