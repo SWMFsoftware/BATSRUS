@@ -3589,6 +3589,14 @@ contains
          BetaProlong = max(BetaProlong, BetaProlongOrig)
       end if
 
+      if(nOrder == 5 .and. UseHighResChange)then
+         ! The TVD and accurate resolution change schemes are for first order
+         ! restricted ghost cells. They would spoil the high order ghost cells
+         ! if #RESCHANGE or #TVDRESCHANGE comes after #SCHEME in PARAM.in
+         UseTvdResChange      = .false.
+         UseAccurateResChange = .false.
+      end if
+
       if(nK == 1 .and. UseTvdResChange) then
          ! in 1D and 2D only accurate reschange is implemented
          UseTvdResChange      = .false.
