@@ -178,7 +178,8 @@ contains
     ! local variables for the plot type 'INS'
     integer :: iFileStart, iFileRead, iFileInstrument, nPlotFileRead
     integer :: iInstrument, nInstrument, iSat
-    character(LEN=10)  :: NameSat, NameInstrument, StringInstrument_I(20) = ''
+    character(LEN=10)  :: NameSat, NameInstrument
+    character(LEN=20)  :: StringInstrument_I(20) = ''
     character(LEN=200) :: StringInstrument
 
     ! logical :: HdfUninitialized      = .true.
@@ -935,6 +936,9 @@ contains
           iFileStart = Plot_
 
           TypeSatPos_I       = 'none'
+          IsAngularImage_I   = .false.
+          OccultAngle_I      = 0.0
+          SizeAngle_I        = 0.0
 
           do iFileRead = 1, nPlotFile
              ! reset nInstrument at the beginning
@@ -1340,20 +1344,83 @@ contains
                             rSizeImage_I(iFileInstrument)  = 32.0
                             rOccult_I(iFileInstrument)     = 6.0
                          case('wfi')
-                            rSizeImage_I(iFileInstrument)  = 180.0
+                            ! PUNCH WFI FOV has 5-45 deg elongation
+                            ! (20-180 Rsun, 1 Rsun = 0.25 deg;
+                            ! 10.1007/s11207-026-02608-2).
+                            rSizeImage_I(iFileInstrument)  = 215.0
                             rOccult_I(iFileInstrument)     = 19.0
+                         case default
+                            call stop_mpi(NameSub//': unknown INS: '//  &
+                                 StringInstrument_I(iInstrument))
+                         end select
+                      case('proba3')
+                         ! Proba-3 is in Earth orbit, so
+                         ! the observer is placed at Earth.
+                         TypeSatPos_I(iFileInstrument) = 'earth'
+
+                         nPixel_I(iFileInstrument)         = 300
+                         MuLimbDarkening                   = 0.5
+
+                         select case(trim(NameInstrument))
+                         case('aspiics', 'asp')
+                            TypePlot_I(iFileInstrument) = &
+                                 TypePlotArea//'_proba3_asp'
+                            ! FOV 1.099-3 Rsun
+                            rSizeImage_I(iFileInstrument)  = 3.0
+                            rOccult_I(iFileInstrument)     = 1.1
+                         case default
+                            call stop_mpi(NameSub//': unknown INS: '//  &
+                                 StringInstrument_I(iInstrument))
+                         end select
+                      case('solo')
+                         TypeSatPos_I(iFileInstrument) = 'solo'
+
+                         nPixel_I(iFileInstrument)         = 300
+                         MuLimbDarkening                   = 0.5
+
+                         select case(trim(NameInstrument))
+                         case('metis')
+                            ! Visible light channel (580-640 nm) of the
+                            ! Metis coronagraph (Antonucci et al. 2020,
+                            ! A&A 642, A10; Fineschi et al. 2020):
+                            ! FOV 1.6-2.9 deg from Sun center, i.e.
+                            ! 1.7-3.1 rSun at 0.28 AU. Solar Orbiter's
+                            ! distance changes, so rOccult and rSizeImage
+                            ! are set from these angles when plotting.
+                            OccultAngle_I(iFileInstrument) = 1.6
+                            SizeAngle_I(iFileInstrument)   = 2.9
                          case default
                             call stop_mpi(NameSub//': unknown INS: '//  &
                                  StringInstrument_I(iInstrument))
                          end select
                       case('psp')
                          TypeSatPos_I(iFileInstrument) = 'psp'
-                         nPixel_I(iFileInstrument)         = 512
-                         MuLimbDarkening                   = 0.5
+                         MuLimbDarkening               = 0.5
+
+                         ! WISPR images are observer-centric angular images
+                         ! in the PSP orbital frame (Sun at 0,0, first angle
+                         ! towards the ram direction in the orbital plane).
+                         ! Field of view (Vourlidas et al. 2016, SSRv 204, 83):
+                         ! WISPR-I: 13.5-53 deg elongation, 40 deg transverse
+                         ! WISPR-O: 50-108 deg elongation, 58 deg transverse
+                         ! Combined: 95 deg radial x 58 deg transverse
+                         IsAngularImage_I(iFileInstrument) = .true.
                          select case(trim(NameInstrument))
                          case('wispr')
-                            rSizeImage_I(iFileInstrument)  = 20.0
-                            rOccult_I(iFileInstrument)     = 3.0
+                            ! Inner and outer telescopes combined
+                            AngleMinImage_DI(:,iFileInstrument) = [13.5,-29.]
+                            AngleMaxImage_DI(:,iFileInstrument) = [108.,29.]
+                            dAngleImage_I(iFileInstrument) = 0.25
+                         case('wispri')
+                            ! Inner telescope
+                            AngleMinImage_DI(:,iFileInstrument) = [13.5,-20.]
+                            AngleMaxImage_DI(:,iFileInstrument) = [53.,20.]
+                            dAngleImage_I(iFileInstrument) = 0.1
+                         case('wispro')
+                            ! Outer telescope
+                            AngleMinImage_DI(:,iFileInstrument) = [50.,-29.]
+                            AngleMaxImage_DI(:,iFileInstrument) = [108.,29.]
+                            dAngleImage_I(iFileInstrument) = 0.2
                          case default
                             call stop_mpi(NameSub//': unknown INS: '//  &
                                  StringInstrument_I(iInstrument))
@@ -1747,6 +1814,9 @@ contains
                   trim(StringInstrument),' was not set in prior #SAVEPLOT'
              call stop_mpi('Correct PARAM.in')
           end if
+          if(IsAngularImage_I(iFile)) call stop_mpi(NameSub// &
+               ': #INSTRUMENT does not apply to the angular image of '// &
+               trim(StringInstrument))
           if(iProc == 0) write(*,*)'Changing default values for iFile=', iFile
           call read_var('OffsetAngle', OffsetAngle_I(iFile))
           OffsetAngle_I(iFile) = OffsetAngle_I(iFile)*cDegToRad
@@ -1759,6 +1829,9 @@ contains
           call read_var('MuLimbDarkening', MuLimbDarkening)
           ! read the number of pixels
           call read_var('nPix', nPixel_I(iFile))
+          ! The values given here are used instead of the angular FOV
+          OccultAngle_I(iFile) = 0.0
+          SizeAngle_I(iFile)   = 0.0
 
        case("#NOREFRACTION")
           call read_var('UseNoRefraction', UseNoRefraction)
@@ -3919,6 +3992,8 @@ contains
               NameSat_I(iSat) = 'stb'
          if (index(NameFileSat_I(iSat), 'earth') > 0)    &
               NameSat_I(iSat) = 'earth'
+         if (index(NameFileSat_I(iSat), 'psp') > 0)      &
+              NameSat_I(iSat) = 'psp'
       end do
 
       ! stop the code if there are two stereo a/b, earth traj files
@@ -3928,6 +4003,8 @@ contains
            call stop_mpi(NameSub//' two stereo B traj files???')
       if (sum(index(NameSat_I, 'earth')) > 1) &
            call stop_mpi(NameSub//' two earth traj files???')
+      if (sum(index(NameSat_I, 'psp')) > 1) &
+           call stop_mpi(NameSub//' two psp traj files???')
 
       ! stop the code if no stereo a/b, earth traj files are found when
       ! using 'sta'/'stb'/'earth' in TypeSatPos_I
@@ -3937,6 +4014,9 @@ contains
            call stop_mpi(NameSub//' missing stereo B traj file.')
       if (.not.all(TypeSatPos_I /= 'earth') .and. all(NameSat_I /= 'earth')) &
            call stop_mpi(NameSub//' missing earth traj file.')
+      if (.not.all(TypeSatPos_I /= 'psp') .and. all(NameSat_I /= 'psp')) &
+           call stop_mpi(NameSub//' missing psp traj file (psp.dat) '// &
+           'in #SATELLITE.')
 
       ! Set coordinate system string to lower case for rotated HGR and HGI/HGC
       if(dLongitudeHgr /= 0 .and. TypeCoordSystem == 'HGR') &
