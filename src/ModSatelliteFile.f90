@@ -24,6 +24,7 @@ module ModSatelliteFile
   public:: gm_trace_sat      ! map field line from satellite ^CFG IF RAYTRACE
 
   public:: set_satellite_positions
+  public:: get_satellite_velocity_hgi ! velocity in HGI frame
   public:: i_sat_for_name, xyz_sat
 
   logical, public :: DoSaveSatelliteData = .false. ! save satellite data?
@@ -657,6 +658,45 @@ contains
 
     call test_stop(NameSub, DoTest)
   end subroutine set_satellite_positions
+  !============================================================================
+  subroutine get_satellite_velocity_hgi(iSat, VelHgi_D, IsFound)
+
+    ! Velocity of satellite iSat in the inertial HGI frame [length unit/s]
+    ! obtained from the two trajectory points within the current
+    ! simulation time. The points are converted to HGI at their own times,
+    ! so the rotation of the simulation frame does not affect the
+    ! result. IsFound is false if no trajectory file is used or the
+    ! simulation time is outside the trajectory.
+
+    use ModMain, ONLY: TypeCoordSystem
+    use CON_axes, ONLY: transform_matrix
+
+    integer, intent(in) :: iSat
+    real,    intent(out):: VelHgi_D(3)
+    logical, intent(out):: IsFound
+
+    integer:: i
+    real:: dTime
+    !--------------------------------------------------------------------------
+    VelHgi_D = 0.0
+    IsFound = .false.
+    if(iSat < 1 .or. iSat > nSatellite) RETURN
+    if(.not.UseSatFile_I(iSat)) RETURN
+    if(.not.DoTrackSatellite_I(iSat)) RETURN
+    i = iPointCurrentSat_I(iSat)
+    if(i < 2 .or. i > nPointTraj_I(iSat)) RETURN
+
+    dTime = TimeSat_II(iSat,i) - TimeSat_II(iSat,i-1)
+    if(dTime <= 0.0) RETURN
+
+    VelHgi_D = (matmul(transform_matrix(TimeSat_II(iSat,i), &
+         TypeCoordSystem, 'HGI'), XyzSat_DII(:,iSat,i)) &
+         -    matmul(transform_matrix(TimeSat_II(iSat,i-1), &
+         TypeCoordSystem, 'HGI'), XyzSat_DII(:,iSat,i-1)))/dTime
+
+    IsFound = norm2(VelHgi_D) > 0.0
+
+  end subroutine get_satellite_velocity_hgi
   !============================================================================
   subroutine satellite_trajectory_formula(iSat)
 
