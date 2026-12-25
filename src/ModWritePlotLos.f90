@@ -78,7 +78,6 @@ contains
     use ModAdvance, ONLY: State_VGB
     use ModNumConst, ONLY: cTiny, nByteReal, cUnit_DD, cTolerance, cTwoPi, &
          cDegToRad, cRadToDeg
-    use ModConst, ONLY: rSun
     use ModMpi
     use CON_axes, ONLY: transform_matrix
     use ModCoordTransform, ONLY: rot_matrix_z, cross_product
@@ -90,7 +89,7 @@ contains
     use BATL_lib, ONLY: Xyz_DGB, CellSize_DB, find_grid_block, &
          IsCartesianGrid, IsCartesian, IsRzGeometry
     use ModSatelliteFile, ONLY: nSatellite, NameSat_I, XyzSat_DI,  &
-         set_satellite_positions
+         set_satellite_positions, get_satellite_velocity_hgi
     use ModSpectrum, ONLY: spectrum_read_table, spectrum_calc_flux, &
          clean_mod_spectrum
     use ModFieldTrace, ONLY: SquashFactor_GB
@@ -127,7 +126,11 @@ contains
     real    :: aUnit_D(3), bUnit_D(3) ! unit vectors for the image coordinates
     real    :: LosPix_D(3)            ! unit vector from observer to pixel
     real    :: XyzPix_D(3)            ! pixel location in 3D
-    real    :: LosPsp_D(3)            ! PSP/WISPR:LOS tilted towards the pixel
+    real    :: DirPix_D(3)            ! unit vector from observer to pixel
+    !                                   for angular images (e.g. PSP/WISPR)
+    real    :: AngleMin_D(2)          ! lower left corner of angular image
+    real    :: ObsVel_D(3)            ! observer velocity for angular images
+    logical :: IsObsVelFound          ! true if ObsVel_D is known
     real    :: rBlockSize, rBlockCenter
     real    :: SizePix_D(2), r2Pix
     real    :: BlockDistance, ObsDistance, Ratio
@@ -267,7 +270,7 @@ contains
     SizePix_D = 2*HalfSizeImage_D/(nPix_D - 1)
 
     select case(TypeSatPos_I(iFile))
-    case('sta', 'stb', 'earth', 'psp')
+    case('sta', 'stb', 'earth', 'psp', 'solo')
 
        ! determine the index of the sta/stb satellite file
        do iSatLoop = 1, nSatellite
@@ -275,6 +278,8 @@ contains
           iSat = iSatLoop
           EXIT
        end do
+       if(iSat == 0) call stop_mpi(NameSub//': no trajectory file for '// &
+            trim(TypeSatPos_I(iFile))//' in #SATELLITE')
 
        ! obtain the current location based on the simulation time
        call set_satellite_positions(iSat)
@@ -285,6 +290,10 @@ contains
        ObsPos_DI(:, iFile) = matmul(                                   &
             transform_matrix(tSimulation, TypeCoordSystem, 'HGI'), &
             ObsPos_DI(:,iFile) )
+
+       ! The observer velocity (in HGI) defines the orbital frame
+       if(IsAngularImage_I(iFile)) &
+            call get_satellite_velocity_hgi(iSat, ObsVel_D, IsObsVelFound)
 
     case('none')
        ! do nothing
@@ -299,45 +308,66 @@ contains
     ! Normalize line of sight vector pointing towards the origin
     Los_D       = -ObsPos_D/ObsDistance
 
-    ! begin psp/wispr edits
-    ! ===================================================================
-    ! overwrite all the "file specific parameters" set above if wispr
-    ! ===================================================================
-    if(TypeSatPos_I(iFile) == 'psp')then
-       ! Set file specific parameters for a psp/wispr image
-       nPix_D(1)       = 230               ! default wispr
-       nPix_D(2)       = 140                ! image resolution
-       SizePix_D(1)    = 115.0 / nPix_D(1)  ! angular width of pixel (deg)
-       SizePix_D(2)    = 70.0  / nPix_D(2)  !
-       HalfSizeImage_D(1) =   0.0         ! left  (x-value) in deg
-       HalfSizeImage_D(2) = -44.0         ! lower (y-value) in deg
-       ! half-angle subtended by solar disk at PSP location in rad
-       rOccult         = cRadToDeg * atan( 1.0 / ObsDistance )
+    if(SizeAngle_I(iFile) > 0.0)then
+       ! Fixed angular FOV of an observer at a varying distance:
+       ! convert the angles to the image plane through the Sun center
+       if(ObsDistance <= 1.0) call stop_mpi(NameSub// &
+            ': observer is not set or inside the Sun for '// &
+            trim(TypePlot_I(iFile))// &
+            '. Is the simulation time within the trajectory file?')
+       rOccult         = ObsDistance*tan(cDegToRad*OccultAngle_I(iFile))
        rOccult2        = rOccult**2
-       rSizeImage      = 115.
+       rSizeImage      = ObsDistance*tan(cDegToRad*SizeAngle_I(iFile))
        rSizeImage2     = rSizeImage**2
+       HalfSizeImage_D = rSizeImage
+       SizePix_D       = 2*HalfSizeImage_D/(nPix_D - 1)
+    end if
+
+    if(IsAngularImage_I(iFile))then
+       ! Observer-centric angular image (e.g. PSP/WISPR): the pixel
+       ! coordinates are angles [deg] from the observer-Sun line.
+       ! The observer may be close to the Sun or inside the domain.
+       if(ObsDistance <= 1.0) call stop_mpi(NameSub// &
+            ': observer is not set or inside the Sun for '// &
+            trim(TypePlot_I(iFile))// &
+            '. Is the simulation time within the trajectory file?')
+       if(UseSpm) call stop_mpi(NameSub// &
+            ': spectral angular images are not implemented')
+       AngleMin_D = AngleMinImage_DI(:,iFile)
+       ! Node based pixel grid that covers the full field of view
+       nPix_D = max(2, nint((AngleMaxImage_DI(:,iFile) - AngleMin_D) &
+            /dAngleImage_I(iFile)) + 1)
+       SizePix_D = (AngleMaxImage_DI(:,iFile) - AngleMin_D)/(nPix_D - 1)
+       HalfSizeImage_D = 0.5*(AngleMaxImage_DI(:,iFile) - AngleMin_D)
+       ! Angular radius of the solar disk [deg]
+       rOccult  = cRadToDeg*asin(1.0/ObsDistance)
+       rOccult2 = rOccult**2
+       rSizeImage = 0.0
+       rSizeImage2 = 0.0
+       ! The frame is set by the observer position and velocity
+       OffsetAngle = 0.0
+       aOffsetOrig = 0.0
+       bOffsetOrig = 0.0
+       ! Convert the velocity from HGI to the current coordinate system
+       if(IsObsVelFound) ObsVel_D = matmul(FromObs_DD, ObsVel_D)
+       if(iProc == 0 .and. .not.IsObsVelFound) write(*,'(a)') NameSub// &
+            ' WARNING: observer velocity is unknown, the image b axis is'// &
+            ' aligned with the Z axis instead of the orbit normal'
     end if
 
     if(DoTest.and.iProc==0) then
-       write(*,'(a,a,a,a,a)') TypeSatPos_I(iFile),' : ', &
-            TypePlot_I(iFile),' : ',   &
-            StringPlotVar_I(iFile)
-       write(*,'(a)') '============================================='
-       write(*,'(a,3es14.6)') 'ObsPos      ( r_psp ) =', ObsPos_D
-       write(*,'(a,3es14.6)') 'ObsDistance (|r_psp|) =', ObsDistance
-       write(*,'(a,3es14.6)') 'Los_D      (rhat_psp) =', Los_D
-       write(*,'(a,3es14.6)') 'HalfSizeImage_D (deg) =', HalfSizeImage_D
-       write(*,'(a,3es14.6)') 'rSizeImage      (Rs?) =', rSizeImage
-       write(*,'(a,3es14.6)') 'rSizeImage2    (Rs2?) =', rSizeImage2
-       write(*,'(a,2es14.6)') 'aOffset,bOffset       =', &
-            aOffsetOrig, bOffsetOrig
-       write(*,'(a,3es14.6)') 'SizePix_D       (deg) =', SizePix_D
-       write(*,'(a,2i5)') 'nPix_D                    =', nPix_D
-       write(*,'(a,1es14.6)') 'rOccult = rSun      (deg) =', rOccult
-       write(*,'(a,1es14.6)') 'rOccult2 = rSun2   (deg2) =', rOccult2
-       write(*,'(a)') '============================================='
+       write(*,'(a,3es14.6)') 'ObsPos         =', ObsPos_D
+       write(*,'(a,3es14.6)') 'ObsDistance    =', ObsDistance
+       write(*,'(a,3es14.6)') 'Los_D          =', Los_D
+       write(*,'(a,3es14.6)') 'HalfSizeImage_D =', HalfSizeImage_D
+       write(*,'(a,2es14.6)') 'aOffset,bOffset =', aOffsetOrig, bOffsetOrig
+       write(*,'(a,3es14.6)') 'SizePix_D        =', SizePix_D
+       write(*,'(a,2i5)') 'nPix_D           =', nPix_D
+       write(*,'(a,es14.6)') 'rOccult          =', rOccult
+       write(*,'(a,2es14.6)') 'rInner, rOuter   =', rInner, rOuter
+       if(IsAngularImage_I(iFile)) &
+            write(*,'(a,2es14.6)') 'AngleMin_D [deg] =', AngleMin_D
     end if
-    ! end psp/wispr edits
 
     StringUnitTec = ''
     StringUnitIdl = ''
@@ -520,15 +550,17 @@ contains
        bUnit_D = cross_product(aUnit_D, Los_D)
        bUnit_D = bUnit_D/norm2(bUnit_D)
 
+       ! Orbital frame for observer-centric angular images
+       if(IsAngularImage_I(iFile)) call set_angular_image_frame
+
        ! 3D vector pointing from the origin to the image center
        ImageCenter_D = ObsPos_D + ObsDistance*Los_D + &
             aOffsetOrig*aUnit_D + bOffsetOrig*bUnit_D
 
        if(DoTest.and.iProc==0)then
-          write(*,*)' ImageCenter_D (before call_integrate_image) : ', &
-               ImageCenter_D
-          write(*,'(a,3es14.6)') 'aUnit_D       (deg) =', aUnit_D
-          write(*,'(a,3es14.6)') 'bUnitD       (deg) =', bUnit_D
+          write(*,'(a,3es14.6)') 'ImageCenter_D =', ImageCenter_D
+          write(*,'(a,3es14.6)') 'aUnit_D       =', aUnit_D
+          write(*,'(a,3es14.6)') 'bUnit_D       =', bUnit_D
        endif
 
        ! Make offset to be relative to the Sun (and not the projected observer)
@@ -541,9 +573,8 @@ contains
        Image_VIII = 0.0
 
        if(UseLosSimple .or. .not.IsCartesianGrid &
-            .or. TypeSatPos_I(iFile) == 'psp') then
-          ! Make sure that the integrate_image is used for PSP, the
-          ! alternate is integrate_block where no PSP handling exists.
+            .or. IsAngularImage_I(iFile)) then
+          ! Angular images are only implemented in integrate_image
           if(DoTest.and.iProc==0)write(*,'(a)')'Start call_integrate_image'
           call integrate_image
        else
@@ -606,74 +637,59 @@ contains
       ! Loop over pixels
       do jPix = 1, nPix_D(2)
 
-         ! Y position of the pixel on the image plane
-         if(TypeSatPos_I(iFile) == 'psp')then
-            bPix = (jPix - 1) * SizePix_D(2) + HalfSizeImage_D(2)
+         if(IsAngularImage_I(iFile))then
+            ! Angle [deg] perpendicular to the orbital plane
+            bPix = AngleMin_D(2) + (jPix - 1)*SizePix_D(2)
          else
+            ! Y position of the pixel on the image plane
             bPix = (jPix - 1) * SizePix_D(2) - HalfSizeImage_D(2)
-         endif
-         ! for wispr: bPix = elevation angle. (theta_y; y-direction)
-         !            SizePix_D(2) = 70.0 deg / nPix_D(2)=700
-         !            HalfSizeImage_D(2) = -44.0 degrees
-         ! bPix = (jPix - 1) * SizePix_D(2) - HalfSizeImage_D(2)
-         ! bPix_rad = (180.0/! pi) * bPix
+         end if
 
          do iPix = 1, nPix_D(1)
             DoTest = iPix==iPixTest.and.jPix==jPixTest
             DoTestPe0 = DoTest.and.iProc==0
 
+            if(IsAngularImage_I(iFile))then
+               ! Angle [deg] in the orbital plane from the observer-Sun line
+               aPix = AngleMin_D(1) + (iPix - 1)*SizePix_D(1)
+
+               ! Unit vector from the observer towards the pixel:
+               ! rotate the observer-Sun direction Los_D by aPix towards
+               ! aUnit_D and by bPix towards bUnit_D. This is the
+               ! helioprojective-Cartesian type relation of the angles
+               ! with the elongation: cos(elongation) = cos(aPix)*cos(bPix)
+               DirPix_D = cos(cDegToRad*bPix)*( &
+                    cos(cDegToRad*aPix)*Los_D + sin(cDegToRad*aPix)*aUnit_D)&
+                    + sin(cDegToRad*bPix)*bUnit_D
+
+               ! Skip pixels that look at the solar disk
+               if(cos(cDegToRad*aPix)*cos(cDegToRad*bPix) &
+                    >= cos(cDegToRad*rOccult)) CYCLE
+
+               call integrate_ray_from_observer(DirPix_D, DoTest)
+               CYCLE
+            end if
+
             ! X position of the pixel on the image plane
-            if(TypeSatPos_I(iFile) == 'psp')then
-               aPix = (iPix - 1) * SizePix_D(1) + HalfSizeImage_D(1)
-            else
-               aPix = (iPix - 1) * SizePix_D(1) - HalfSizeImage_D(1)
-            endif
-            ! for wispr: aPix = elongation angle. (theta_x; x-direction)
-            !            SizePix_D(2) = 115.0 deg / nPix_D(2)=1150
-            !            HalfSizeImage_D(1) = 0.0 degrees
-            ! aPix = (iPix - 1) * SizePix_D(1) - HalfSizeImage_D(1)
-            ! aPix_rad = (180.0/! pi) * aPix
+            aPix = (iPix - 1) * SizePix_D(1) - HalfSizeImage_D(1)
 
-            if(TypeSatPos_I(iFile) == 'psp')then
-               ! aPix, bPix are angles [deg] from the
-               ! PSP line of sight (elongation-like in a, elevation-like in b),
-               r2Pix = aPix**2 + bPix**2    ! in degrees, not pixels
-               ! Check if pixel is within occultation radius
-               if( r2Pix <= rOccult2 ) CYCLE
+            r2Pix = (aPix + aOffset)**2 + (bPix + bOffset)**2
+            ! Check if pixel is within occultation radius
+            if( r2Pix  <= rOccult2 ) CYCLE
 
-               ! Tilt the PSP line of sight vector LosPsp_D by (aPix, bPix)
-               ! about the image-plane unit vectors aUnit_D/bUnit_D,
-               ! which are orthonormal with Los_D.
-               ! So, bUnit_D is aligned with Z (vertical),
-               ! aUnit_D is horizontal
-               LosPsp_D = sin(cDegToRad*aPix)*cos(cDegToRad*bPix)*aUnit_D &
-                    + sin(cDegToRad*bPix)*bUnit_D &
-                    + cos(cDegToRad*aPix)*cos(cDegToRad*bPix)*Los_D
+            r2Pix = aPix**2 + bPix**2
+            ! Check if pixel is outside the circular region
+            if( r2Pix > rSizeImage2 .and. .not. UseSpm )CYCLE
 
-               XyzPix_D = ObsPos_D + ObsDistance*LosPsp_D
-               LosPix_D = -LosPsp_D
-               DistancePixToObs = ObsDistance
-            else
-               r2Pix = (aPix + aOffset)**2 + (bPix + bOffset)**2
-               ! Check if pixel is within occultation radius
-               if( r2Pix  <= rOccult2 ) CYCLE
+            ! Get the 3D location of the pixel
+            XyzPix_D = ImageCenter_D + aPix*aUnit_D + bPix*bUnit_D
 
-               r2Pix = aPix**2 + bPix**2
-               ! Check if pixel is outside the circular region
-               if( r2Pix > rSizeImage2 .and. .not. UseSpm )CYCLE
-
-               ! normal case for everything else
-               ! Get the 3D location of the pixel
-               XyzPix_D = ImageCenter_D + aPix*aUnit_D + bPix*bUnit_D
-               ! Vector from pixel center to observer
-               LosPix_D = - XyzPix_D + ObsPos_D
-
-               DistancePixToObs = norm2(LosPix_D)
-               ! Unit vector pointing from pixel center to observer
-               LosPix_D = LosPix_D/DistancePixToObs
-               ! Unit vector in the direction of integration (+/-LosPix_D)
-            endif
-
+            ! Vector from pixel center to observer
+            LosPix_D = - XyzPix_D + ObsPos_D
+            DistancePixToObs = norm2(LosPix_D)
+            ! Unit vector pointing from pixel center to observer
+            LosPix_D = LosPix_D/DistancePixToObs
+            ! Unit vector in the direction of integration (+/-LosPix_D)
             LosDir_D = LosPix_D
 
             ! Calculate whether there are intersections with the rInner sphere
@@ -764,6 +780,136 @@ contains
 
     end subroutine integrate_image
     !==========================================================================
+    subroutine set_angular_image_frame
+
+      ! Set the image frame for observer-centric angular images.
+      ! For PSP/WISPR this is the "PSP orbital frame" (e.g. Liewer et al.
+      ! 2020, Sol. Phys. 295, 140) defined by the Sun-spacecraft vector and
+      ! the spacecraft velocity:
+      !   Los_D   points from the observer to the Sun center,
+      !   aUnit_D is in the orbital plane, perpendicular to Los_D, towards
+      !           the direction of motion (WISPR looks at the ram side),
+      !   bUnit_D = aUnit_D x Los_D is along the orbit normal r x v.
+      ! Without a known velocity the default aUnit_D and bUnit_D are kept,
+      ! i.e. bUnit_D is aligned with the Z axis.
+
+      real:: VelPerp_D(3)
+      !------------------------------------------------------------------------
+      ! Undo the cTiny perturbation of Los_D
+      Los_D = -ObsPos_D/ObsDistance
+
+      if(.not.IsObsVelFound) RETURN
+
+      ! Velocity component perpendicular to the observer-Sun line
+      VelPerp_D = ObsVel_D - sum(ObsVel_D*Los_D)*Los_D
+      if(norm2(VelPerp_D) < 1e-6*norm2(ObsVel_D)) RETURN
+
+      aUnit_D = VelPerp_D/norm2(VelPerp_D)
+      bUnit_D = cross_product(aUnit_D, Los_D)
+
+    end subroutine set_angular_image_frame
+    !==========================================================================
+    subroutine integrate_ray_from_observer(Dir_D, DoTest)
+
+      ! Integrate along the half line XyzObs + s*Dir_D, s >= 0, starting at
+      ! the observer, where Dir_D is a unit vector. The observer may be
+      ! inside the computational domain and/or inside the rInner sphere.
+      ! Only the parts with rInner < r < rOuter are integrated, so the
+      ! SC (r < rOuter=rUpperModel) and IH (r > rInner=rLowerModel) images
+      ! can be added without double counting. Beyond the point where the
+      ! ray hits the Sun nothing is integrated. In SC the inner boundary is
+      ! the (opaque) solar surface, in IH the rInner sphere is transparent.
+      !
+      ! Every segment is integrated starting from its point closest to the
+      ! Sun, which is inside the domain if any part of the segment is.
+
+      real, intent(in):: Dir_D(3)
+      logical, intent(in):: DoTest
+
+      ! The ray crosses a sphere of radius R at s = -ObsDotDir +- sqrt(Disc)
+      ! with Disc = ObsDotDir**2 - ObsDistance**2 + R**2
+      real:: ObsDotDir, Disc, sMin, sMax, sHole1, sHole2, s, sClosest, rOpaque
+      real:: sStart_I(2), sEnd_I(2), XyzStart_D(3)
+      integer:: nSegment, iSegment
+      character(len=*), parameter:: NameSub = 'integrate_ray_from_observer'
+      !------------------------------------------------------------------------
+      ObsDotDir = sum(ObsPos_D*Dir_D)
+
+      ! Intersection with the outer sphere
+      sMin = 0.0
+      sMax = 1e30
+      if(rOuter < 1e20)then
+         Disc = ObsDotDir**2 - ObsDistance**2 + rOuter**2
+         if(Disc <= 0.0) RETURN
+         sMin = max(0.0, -ObsDotDir - sqrt(Disc))
+         sMax = -ObsDotDir + sqrt(Disc)
+         if(sMax <= sMin) RETURN
+      end if
+
+      ! The Sun blocks the view behind it
+      if(NameThisComp == 'IH')then
+         rOpaque = 1.0
+      else
+         rOpaque = rInner
+      end if
+      Disc = ObsDotDir**2 - ObsDistance**2 + rOpaque**2
+      if(Disc > 0.0)then
+         s = -ObsDotDir - sqrt(Disc)
+         if(s > 0.0) sMax = min(sMax, s)
+      end if
+
+      ! Remove the part inside the rInner sphere
+      nSegment = 1
+      sStart_I(1) = sMin
+      sEnd_I(1)   = sMax
+      Disc = ObsDotDir**2 - ObsDistance**2 + (rInner + cTiny)**2
+      if(rInner > 0.0 .and. Disc > 0.0)then
+         sHole1 = -ObsDotDir - sqrt(Disc)
+         sHole2 = -ObsDotDir + sqrt(Disc)
+         if(sHole2 > sMin .and. sHole1 < sMax)then
+            nSegment = 0
+            if(sHole1 > sMin)then
+               nSegment = 1
+               sStart_I(1) = sMin
+               sEnd_I(1)   = sHole1
+            end if
+            if(sHole2 < sMax)then
+               nSegment = nSegment + 1
+               sStart_I(nSegment) = sHole2
+               sEnd_I(nSegment)   = sMax
+            end if
+         end if
+      end if
+
+      if(DoTest .and. iProc == 0)then
+         write(*,'(a,2f10.4)') NameSub//': aPix, bPix [deg]=', aPix, bPix
+         write(*,'(a,3es14.6)') NameSub//': Dir_D=', Dir_D
+         write(*,'(a,i2,4es14.6)') NameSub//': nSegment, sStart, sEnd=', &
+              nSegment, (sStart_I(iSegment), sEnd_I(iSegment), &
+              iSegment = 1, nSegment)
+      end if
+
+      do iSegment = 1, nSegment
+         if(sEnd_I(iSegment) <= sStart_I(iSegment)) CYCLE
+         ! Point of the segment closest to the Sun
+         sClosest = min(max(-ObsDotDir, sStart_I(iSegment)), sEnd_I(iSegment))
+         XyzStart_D = ObsPos_D + sClosest*Dir_D
+         ! LosDir_D is used for the Doppler shift of spectra
+         LosDir_D = -Dir_D
+         ! Integrate towards the observer
+         if(sClosest > sStart_I(iSegment))then
+            LosPix_D = -Dir_D
+            call integrate_line(XyzStart_D, sClosest - sStart_I(iSegment))
+         end if
+         ! Integrate away from the observer
+         if(sEnd_I(iSegment) > sClosest)then
+            LosPix_D = Dir_D
+            call integrate_line(XyzStart_D, sEnd_I(iSegment) - sClosest)
+         end if
+      end do
+
+    end subroutine integrate_ray_from_observer
+    !==========================================================================
     subroutine integrate_line(XyzStartIn_D, LengthMax, IsThreadedGap)
 
       ! Integrate variables from XyzStartIn_D in the direction LosPix_D
@@ -795,7 +941,7 @@ contains
       !------------------------------------------------------------------------
       iDimMin = 1
       if(present(IsThreadedGap))iDimMin = r_ + 1
-      DoTest = iPix==iPixTest .and. jPix==iPixTest
+      DoTest = iPix==iPixTest .and. jPix==jPixTest
       DoTestPe0 = DoTest.and.iProc==0
       if(DoTestPe0) then
          write(*,'(2a, 3es14.6, a, es14.6)')NameSub, ' XyzStartIn_D=', &
@@ -1031,7 +1177,8 @@ contains
       use ModPhysics, ONLY: AverageIonCharge, PePerPtotal
       use ModVarIndexes, ONLY: nVar, Rho_, Pe_, p_, Bx_, Bz_
       use ModB0, ONLY: UseB0, B0_DGB
-      use BATL_lib, ONLY: xyz_to_coord, MinIJK_D, MaxIJK_D, CoordMin_D
+      use BATL_lib, ONLY: xyz_to_coord, MinIJK_D, MaxIJK_D, CoordMin_D, &
+           Used_GB
       use ModIO, ONLY: TempMin_I
       use ModUserInterface ! user_set_plot_var
       use ModGeometry, ONLY: r_GB
@@ -1042,7 +1189,7 @@ contains
       logical, optional, intent(in) :: IsThreadedGap
       logical, optional, intent(in) :: DoTest
 
-      real :: x, y, z, r
+      real :: r
       real :: aLos, bLos, cLos, dLos
       real :: SinOmega, CosOmega, Cos2Theta, Sin2Omega, Cos2Omega, Logarithm
 
@@ -1075,6 +1222,11 @@ contains
 
       ! 10-based logarithm of the squash factor
       real :: LogSquash
+
+      ! Interpolation from true cells only
+      logical :: UseTrueCell
+      integer :: iCell_D(3), iShift_D(3), i, j, k
+      real    :: Dist_D(3), Weight, WeightSum, StateSum_V(nVar)
       !------------------------------------------------------------------------
       xLos  = XyzLos_D(1)
       yLos  = XyzLos_D(2)
@@ -1104,11 +1256,12 @@ contains
          dLos = 0.125*( 5.0 + Sin2Omega - (Cos2omega/SinOmega) * &
               (5.0 - Sin2Omega)*Logarithm )
 
-         z =   (LosPix_D(1)**2 + LosPix_D(2)**2)*zLos            &
-              - LosPix_D(3)*(LosPix_D(1)*xLos + LosPix_D(2)*yLos)
-         x = xLos + (LosPix_D(1)/LosPix_D(3)) * (z - zLos)
-         y = yLos + (LosPix_D(2)/LosPix_D(3)) * (z - zLos)
-         Cos2Theta = (x**2 + y**2 + z**2)/rLos2
+         ! Theta is the angle between the scattering point and the
+         ! point of the line of sight closest to the Sun as seen from the
+         ! Sun. cos^2(Theta) = (r^2 - (r.LOS)^2)/r^2 for a unit LOS vector.
+         ! Unlike the projection onto the z coordinate, this does not
+         ! divide by LosPix_D(3) and works for any observer distance.
+         Cos2Theta = max(0.0, 1.0 - sum(LosPix_D*XyzLos_D)**2/rLos2)
       end if
 
       ! Calculate normalized position
@@ -1139,8 +1292,43 @@ contains
             ! Interpolate within the threaded gap
             call interpolate_thread_state(GenLos_D, iBlock, State_V, DoTest)
          else
-            ! Interpolate in the physical domain
-            State_V = interpolate_vector(State_VGB(:,:,:,:,iBlock), &
+            ! Interpolate in the physical domain.
+            ! On Cartesian grids the interpolation stencil can contain
+            ! cells inside the body (e.g. inside the inner boundary of IH)
+            ! with unphysical values. Then only the true cells are used.
+            ! Note that integrate_block avoids this by increasing rInner.
+            UseTrueCell = .false.
+            if(IsCartesianGrid)then
+               iCell_D = 1; iShift_D = 0; Dist_D = 0.0
+               iCell_D(1:nDim)  = floor(CoordNorm_D(1:nDim))
+               Dist_D(1:nDim)   = CoordNorm_D(1:nDim) - iCell_D(1:nDim)
+               iShift_D(1:nDim) = 1
+               if(all(iCell_D >= MinIJK_D) .and. &
+                    all(iCell_D + iShift_D <= MaxIJK_D)) &
+                    UseTrueCell = .not. all(Used_GB( &
+                    iCell_D(1):iCell_D(1)+iShift_D(1), &
+                    iCell_D(2):iCell_D(2)+iShift_D(2), &
+                    iCell_D(3):iCell_D(3)+iShift_D(3), iBlock))
+            end if
+            if(UseTrueCell)then
+               StateSum_V = 0.0; WeightSum = 0.0
+               do k = 0, iShift_D(3); do j = 0, iShift_D(2)
+                  do i = 0, iShift_D(1)
+                     if(.not.Used_GB(iCell_D(1)+i, iCell_D(2)+j, &
+                          iCell_D(3)+k, iBlock)) CYCLE
+                     Weight = merge(Dist_D(1), 1 - Dist_D(1), i == 1) &
+                          *   merge(Dist_D(2), 1 - Dist_D(2), j == 1) &
+                          *   merge(Dist_D(3), 1 - Dist_D(3), k == 1)
+                     StateSum_V = StateSum_V + Weight*State_VGB(:, &
+                          iCell_D(1)+i, iCell_D(2)+j, iCell_D(3)+k, iBlock)
+                     WeightSum = WeightSum + Weight
+                  end do
+               end do; end do
+               UseTrueCell = WeightSum > 0.0
+               if(UseTrueCell) State_V = StateSum_V/WeightSum
+            end if
+            if(.not.UseTrueCell) &
+                 State_V = interpolate_vector(State_VGB(:,:,:,:,iBlock), &
                  nVar, nDim, MinIJK_D, MaxIJK_D, CoordNorm_D)
             if(UseB0 .and. UseFlux)State_V(Bx_:Bz_) = State_V(Bx_:Bz_) &
                  + interpolate_vector(B0_DGB(:,:,:,:,iBlock), &
@@ -1966,8 +2154,7 @@ contains
 
       integer:: iTime_I(7)
 
-      ! Output coordinate axis bounds
-      ! since PSP/WISPR's aPix/bPix range is not +/-Half around 0.
+      ! Output coordinate axis bounds (angular images are not centered)
       real:: CoordMin2_D(2), CoordMax2_D(2)
 
       character(len=*), parameter:: NameSub = 'save_los_file'
@@ -2152,13 +2339,13 @@ contains
                   end do
                end do
             end do
-         elseif(TypeSatPos_I(iFile) == 'psp')then
-            ! PSP/WISPR pixels start at +HalfSizeImage_D and are angles
-            ! in degrees, so they are not scaled by the length unit
+         elseif(IsAngularImage_I(iFile))then
+            ! Angular image coordinates are in degrees,
+            ! so they are not scaled by the length unit
             do iPix = 1, nPix_D(1)
-               aPix = (iPix - 1) * SizePix_D(1) + HalfSizeImage_D(1)
+               aPix = AngleMin_D(1) + (iPix - 1)*SizePix_D(1)
                do jPix = 1, nPix_D(2)
-                  bPix = (jPix - 1) * SizePix_D(2) + HalfSizeImage_D(2)
+                  bPix = AngleMin_D(2) + (jPix - 1)*SizePix_D(2)
                   write(UnitTmp_,fmt="(30(E14.6))") aPix, bPix, &
                        Image_VIII(1:nPlotVar,iPix,jPix,1)
                end do
@@ -2234,12 +2421,12 @@ contains
             bPix = HalfSizeImage_D(2)
          end if
 
-         if(TypeSatPos_I(iFile) == 'psp')then
-            ! PSP/WISPR's aPix/bPix extends from
-            ! HalfSizeImage_D to HalfSizeImage_D + (nPix_D-1)*SizePix_D,
-            ! not +/-aPix/+/-bPix around (0,0)
-            CoordMin2_D = HalfSizeImage_D
-            CoordMax2_D = HalfSizeImage_D + (nPix_D - 1)*SizePix_D
+         if(IsAngularImage_I(iFile))then
+            ! Angles [deg] of the orbital frame, not centered on the Sun
+            CoordMin2_D = AngleMin_D
+            CoordMax2_D = AngleMin_D + (nPix_D - 1)*SizePix_D
+            StringHeadLine = trim(StringHeadLine)// &
+                 ' ANGULAR x,y=angles[deg] from Sun center in orbital frame'
          else
             ! aPix, bPix are the independent half-widths in x, y
             CoordMin2_D = [-aPix, -bPix]
@@ -2338,7 +2525,7 @@ contains
     ! Using plot var information set the units for Tecplot files
 
     use ModPhysics, ONLY: NameTecUnit_V, UnitX_, UnitU_
-    use ModIO, ONLY: IsDimensionalPlot_I,TypePlot_I
+    use ModIO, ONLY: IsDimensionalPlot_I,TypePlot_I, IsAngularImage_I
 
     ! Arguments
 
@@ -2355,10 +2542,15 @@ contains
 
     if (IsDimensionalPlot_I(iFile)) then
        write(StringUnitTec,'(a)') 'VARIABLES = '
-       write(StringUnitTec,'(a)') trim(StringUnitTec)//'"X '//&
-            trim(NameTecUnit_V(UnitX_))
-       write(StringUnitTec,'(a)') trim(StringUnitTec)//'", "Y '//&
-            trim(NameTecUnit_V(UnitX_))
+       if(IsAngularImage_I(iFile))then
+          ! Angles in the orbital frame
+          write(StringUnitTec,'(a)') trim(StringUnitTec)//'"X [deg]", "Y [deg]'
+       else
+          write(StringUnitTec,'(a)') trim(StringUnitTec)//'"X '//&
+               trim(NameTecUnit_V(UnitX_))
+          write(StringUnitTec,'(a)') trim(StringUnitTec)//'", "Y '//&
+               trim(NameTecUnit_V(UnitX_))
+       end if
        if(index(TypePlot_I(iFile),'fux')>0 .or. &
             index(TypePlot_I(iFile),'phx')>0)then
           write(StringUnitTec,'(a)') trim(StringUnitTec)//'", "Lambda [A]'
@@ -2499,7 +2691,7 @@ contains
     ! Based on plot_var information set the header string with unit names
 
     use ModPhysics, ONLY: NameIdlUnit_V, UnitX_, UnitU_
-    use ModIO, ONLY: IsDimensionalPlot_I, TypePlot_I
+    use ModIO, ONLY: IsDimensionalPlot_I, TypePlot_I, IsAngularImage_I
 
     ! Arguments
 
@@ -2524,6 +2716,8 @@ contains
             index(TypePlot_I(iFile),'phx')>0 )then
           write(StringUnitIdl,'(a)') trim(NameIdlUnit_V(UnitX_))//' '//&
                trim(NameIdlUnit_V(UnitX_))//' A'
+       elseif(IsAngularImage_I(iFile))then
+          write(StringUnitIdl,'(a)') 'deg deg '//trim(NameIdlUnit_V(UnitX_))
        else
           write(StringUnitIdl,'(a)') trim(NameIdlUnit_V(UnitX_))//' '//&
                trim(NameIdlUnit_V(UnitX_))//' '//&
