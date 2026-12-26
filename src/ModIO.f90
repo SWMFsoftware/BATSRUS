@@ -73,6 +73,25 @@ module ModIO
   ! variables for the line of sight plots using the instrument names
   character(len=10)  :: TypeSatPos_I(MaxFile)
 
+  ! Observer-centric angular LOS images (e.g. PSP/WISPR) for observers that
+  ! can be close to the Sun or inside the computational domain.
+  ! The image coordinates are angles in degrees of the pixel line of sight
+  ! relative to the observer-Sun line (the Sun center is at 0,0):
+  ! first angle in the orbital plane of the observer, positive towards the
+  ! direction of motion, second angle positive towards the orbit normal r x v.
+  logical :: IsAngularImage_I(MaxFile) = .false.
+  real    :: AngleMinImage_DI(2,MaxFile) = 0.0 ! lower left corner [deg]
+  real    :: AngleMaxImage_DI(2,MaxFile) = 0.0 ! upper right corner [deg]
+  real    :: dAngleImage_I(MaxFile) = 0.25     ! pixel size [deg]
+
+  ! Flat (Sun-centered, tangent plane) images of instruments with a fixed
+  ! angular field of view on an observer at a varying distance (e.g.
+  ! Solar Orbiter/Metis). If positive, rOccult and rSizeImage [rSun] are
+  ! recalculated from these angles [deg] and the observer distance at
+  ! the time of the plot.
+  real    :: OccultAngle_I(MaxFile) = 0.0  ! inner edge of the FOV [deg]
+  real    :: SizeAngle_I(MaxFile)   = 0.0  ! outer edge of the FOV [deg]
+
   ! Logical variable for OBS box type
   logical  :: IsObsBox_I(MaxFile) = .false.
 

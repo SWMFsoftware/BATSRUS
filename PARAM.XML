@@ -5619,7 +5619,59 @@ Stereo B:    stb:euvi, stb:cor1, stb:cor2
 SDO:   	     sdo:aia
 Hinode:	     hinode:xrt
 SOHO:	     SOHO:c2, SOHO:c3
+PSP:         psp:wispr, psp:wispri, psp:wispro
+PUNCH:       punch:nfi, punch:wfi
+Proba-3:     proba3:aspiics (or proba3:asp)
+Solar Orbiter: solo:metis
 \end{verbatim}
+
+The PUNCH, Proba-3 and Solar Orbiter images are Sun-centered images on
+the plane through the Sun center perpendicular to the line of sight,
+like the SOHO and STEREO coronagraph images, with solar north up.
+The image size rSizeImage and the occulter radius rOccult are in
+solar radii in this plane. Pixels outside rSizeImage are not used,
+so the images are circular.
+
+PUNCH and Proba-3 are near Earth, so the observer is at Earth and the
+earth.dat trajectory file is needed in the #SATELLITE command.
+The PUNCH Narrow Field Imager (punch:nfi) covers 6 to 32 solar radii
+(rOccult=6, rSizeImage=32, 300 pixels), similar to SOHO/LASCO C3.
+It is intended for the SC component, so the image is truncated at the
+outer boundary of SC (as for SOHO C3).
+The PUNCH Wide Field Imager (punch:wfi) covers 19 to 215 solar radii
+(rOccult=19, rSizeImage=215, 300 pixels), corresponding to 5 to 45
+degrees elongation from Earth. It is intended for the IH component.
+The Proba-3 ASPIICS coronagraph (proba3:aspiics or proba3:asp, both
+write the los_proba3_asp files) covers 1.1 to 3 solar radii
+(rOccult=1.1, rSizeImage=3, 300 pixels) in the SC component.
+
+The Solar Orbiter Metis coronagraph image (solo:metis, visible light
+channel) requires the solo.dat trajectory file in the #SATELLITE
+command of SC. The Metis field of view is fixed in angle,
+1.6 to 2.9 degrees from the Sun center, while the distance d of Solar
+Orbiter from the Sun varies between about 0.28 and 1 AU. Therefore
+rOccult = d*tan(1.6 deg) and rSizeImage = d*tan(2.9 deg) are
+recalculated from the current position every time the image is saved:
+1.7 to 3.1 solar radii at 0.28 AU and 6 to 10.9 solar radii at 1 AU.
+The image has 300 pixels.
+
+
+The PSP/WISPR images require the psp.dat trajectory file in the #SATELLITE
+command of the component (SC and/or IH). They are observer-centric
+angular images in the PSP orbital frame defined by the Sun-PSP vector
+and the PSP velocity (obtained from the trajectory file):
+the x coordinate is the angle in the orbital plane from the Sun center,
+positive towards the direction of motion (ram side),
+the y coordinate is the angle towards the orbit normal r x v,
+both in degrees. The elongation of a pixel is acos(cos(x)*cos(y)).
+The fields of view are 13.5 to 108 x -29 to 29 degrees (wispr, combined
+inner and outer telescopes, 0.25 deg pixels),
+13.5 to 53 x -20 to 20 degrees (wispri, inner telescope, 0.1 deg pixels),
+and 50 to 108 x -29 to 29 degrees (wispro, outer telescope, 0.2 deg pixels).
+The line of sight is integrated from the observer outwards, so the
+spacecraft can be inside the SC or IH domain. SC integrates for
+r below rUpperModel, IH integrates for r above rLowerModel,
+so the SC and IH images should be added to get the full image.
 The possible values for NameVars for other plot areas
 are listed in subroutine set_plotvar in write_plot_common.f90.
 For convenience and to avoid exceeding the line length limit
@@ -5788,6 +5840,11 @@ This command overwrites the default parameters of instrument StringInstrument
 that were set by a previous #SAVEPLOT command.
 In the above example the size of the synthetic AIA image is set to 1.25
 instead of default value 1.98.
+
+For solo:metis the rSizeImage and rOccult values given here are used
+instead of the values calculated from the angular field of view.
+This command cannot be used for the angular PSP/WISPR images
+(psp:wispr, psp:wispri, psp:wispro).
 </command>
 
 <command name="SAVEPLOTNAME">
